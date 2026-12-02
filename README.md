@@ -4,6 +4,8 @@
 
 <p align="center">
   <a href="https://github.com/netspeedy/cctx/actions/workflows/build-and-validate.yml"><img src="https://img.shields.io/github/actions/workflow/status/netspeedy/cctx/build-and-validate.yml?branch=main&style=flat-square&label=validate" alt="Validate"></a>
+  <a href="https://github.com/netspeedy/cctx/releases"><img src="https://img.shields.io/github/v/release/netspeedy/cctx?sort=semver&style=flat-square" alt="Release"></a>
+  <a href="https://github.com/netspeedy/homebrew-tap"><img src="https://img.shields.io/badge/Homebrew-tap-FBB040?style=flat-square&logo=homebrew&logoColor=black" alt="Homebrew tap"></a>
   <a href="go.mod"><img src="https://img.shields.io/github/go-mod/go-version/netspeedy/cctx?style=flat-square&logo=go&logoColor=white&color=00ADD8" alt="Go version from go.mod"></a>
   <a href="LICENSE"><img src="https://img.shields.io/github/license/netspeedy/cctx?style=flat-square" alt="MIT licence"></a>
 </p>
@@ -18,11 +20,21 @@ A profile can also carry rules: a git checkout of Markdown files that Claude Cod
 
 ## Install
 
-cctx is a single Go binary for macOS and Linux:
+cctx is a single binary for macOS and Linux:
+
+```bash
+brew install netspeedy/tap/cctx
+```
+
+> On recent Homebrew, new third-party taps require explicit trust. If installation is refused, run `brew trust netspeedy/tap` once, then install again.
+
+Or build it with Go:
 
 ```bash
 go install github.com/netspeedy/cctx/cmd/cctx@latest
 ```
+
+The [releases](https://github.com/netspeedy/cctx/releases) also have tarballs for each platform, with a `SHA256SUMS` file.
 
 Switching changes your shell's environment, which a program can't do by itself, so cctx comes with a small shell function. Add this line to `~/.zshrc` or `~/.bashrc` and open a new terminal:
 
