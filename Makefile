@@ -1,0 +1,87 @@
+GO ?= go
+PKG ?= github.com/netspeedy/cctx
+VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || printf '%s' dev)
+COMMIT ?= $(shell git rev-parse --short HEAD 2>/dev/null || printf '%s' local)
+BUILD_DATE ?= $(shell date -u +%Y-%m-%dT%H:%M:%SZ)
+GOFLAGS ?= -trimpath
+GOLANGCI_LINT ?= $(CURDIR)/bin/golangci-lint
+GOLANGCI_LINT_VERSION ?= $(shell tr -d '[:space:]' < .golangci-lint-version 2>/dev/null)
+GOVULNCHECK_VERSION ?= v1.10.0
+ACTIONLINT_VERSION ?= v1.7.12
+SHELLCHECK_IMAGE ?= koalaman/shellcheck:v0.11.0@sha256:61862eba1fcf09a484ebcc6feea46f1782532571a34ed51fedf90dd25f925a8d
+SHELL_SCRIPTS := scripts/toolchain/install-golangci-lint.sh scripts/ci/affected-jobs.sh scripts/ci/plan-jobs.sh
+LDFLAGS ?= -s -w \
+	-X $(PKG)/internal/buildinfo.Version=$(VERSION) \
+	-X $(PKG)/internal/buildinfo.Commit=$(COMMIT) \
+	-X $(PKG)/internal/buildinfo.BuildDate=$(BUILD_DATE)
+
+.PHONY: all check fmt fmt-check lint-install lint lint-fix vet test vuln build build-cross install actionlint shellcheck clean
+
+all: check build
+
+## check: everything CI runs
+check: fmt-check vet lint test vuln actionlint shellcheck
+
+fmt:
+	gofmt -w cmd internal
+	@if [ -x "$(GOLANGCI_LINT)" ]; then "$(GOLANGCI_LINT)" fmt; \
+	else printf 'note: run `make lint-install` to also apply gofumpt and goimports\n'; fi
+
+fmt-check:
+	@unformatted="$$(gofmt -l cmd internal)"; \
+	if [ -n "$$unformatted" ]; then printf 'gofmt needed:\n%s\n' "$$unformatted" >&2; exit 1; fi
+
+lint-install:
+	test -n "$(GOLANGCI_LINT_VERSION)"
+	bash scripts/toolchain/install-golangci-lint.sh "$(GOLANGCI_LINT_VERSION)" "$(CURDIR)/bin"
+
+lint:
+	@test -x "$(GOLANGCI_LINT)" || (printf 'missing %s; run `make lint-install`\n' "$(GOLANGCI_LINT)" >&2 && exit 1)
+	"$(GOLANGCI_LINT)" run
+
+lint-fix:
+	@test -x "$(GOLANGCI_LINT)" || (printf 'missing %s; run `make lint-install`\n' "$(GOLANGCI_LINT)" >&2 && exit 1)
+	"$(GOLANGCI_LINT)" fmt
+	"$(GOLANGCI_LINT)" run --fix
+
+vet:
+	$(GO) vet ./...
+
+## test: the unit tests and the bash and zsh end-to-end test
+test:
+	$(GO) test -count=1 ./...
+
+vuln:
+	$(GO) run golang.org/x/vuln/cmd/govulncheck@$(GOVULNCHECK_VERSION) ./...
+
+build:
+	mkdir -p dist
+	CGO_ENABLED=0 $(GO) build $(GOFLAGS) -ldflags '$(LDFLAGS)' -o dist/cctx ./cmd/cctx
+
+## build-cross: GOOS, GOARCH and OUTPUT are required
+build-cross:
+	test -n "$(GOOS)" && test -n "$(GOARCH)" && test -n "$(OUTPUT)"
+	mkdir -p "$$(dirname "$(OUTPUT)")"
+	CGO_ENABLED=0 GOOS=$(GOOS) GOARCH=$(GOARCH) GOARM=$(GOARM) \
+		$(GO) build $(GOFLAGS) -ldflags '$(LDFLAGS)' -o "$(OUTPUT)" ./cmd/cctx
+
+## install: into GOBIN, or ~/go/bin when that's unset
+install:
+	CGO_ENABLED=0 $(GO) install $(GOFLAGS) -ldflags '$(LDFLAGS)' ./cmd/cctx
+
+actionlint:
+	$(GO) run github.com/rhysd/actionlint/cmd/actionlint@$(ACTIONLINT_VERSION)
+
+# Runs in a pinned container, so CI and laptops use the same shellcheck. Each
+# script goes in on stdin rather than through a bind mount.
+shellcheck:
+	@status=0; for f in $(SHELL_SCRIPTS); do \
+		if ! out=$$(docker run --rm -i $(SHELLCHECK_IMAGE) - < "$$f"); then \
+			printf '%s:\n%s\n' "$$f" "$$out"; status=1; \
+		fi; \
+	done; \
+	if [ $$status -eq 0 ]; then echo "shellcheck: $(words $(SHELL_SCRIPTS)) scripts clean"; fi; \
+	exit $$status
+
+clean:
+	rm -rf dist bin

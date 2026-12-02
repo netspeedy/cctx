@@ -1,0 +1,64 @@
+# Repository Guidelines
+
+cctx switches Claude Code between profiles, one terminal at a time, by setting `CLAUDE_CONFIG_DIR` through a small shell function. A profile is a folder under `~/.claude/profiles/`, and its `rules/` folder is a git checkout of Markdown rules that Claude Code loads by itself.
+
+This repository is public. Nothing in it names a real organisation, person, private repository, host or someone's own setup: not the code, tests, examples, docs, commit messages or pull requests. Examples use neutral names such as `work`, `personal` and `acme`, and paths such as `~/rules/acme`. The only exceptions are the repository's own GitHub address and the release plumbing it shares with the other tools published from the same account.
+
+## Where things live
+
+- `cmd/cctx/`: the entrypoint only. All logic is under `internal/`.
+- `internal/cli`: the command line. `MainWithEnv` takes the environment as a map, so tests never touch the real one.
+- `internal/profiles`: finding profiles and working out which one is active.
+- `internal/shell`: the `cctx init` integration and the code the shell function sources.
+- `internal/rules`: cloning, inspecting and pulling a profile's rules, and the settings they need.
+- `internal/migrate`: copying history between Claude folders and pruning the originals.
+- `internal/settings`, `internal/fsutil`: settings.json handling and file helpers.
+
+## Commands
+
+Run `make check` before every push. It runs what CI runs.
+
+```bash
+make lint-install   # once per machine: the pinned golangci-lint, into ./bin
+make fmt            # gofmt, then gofumpt and goimports through golangci-lint
+make check          # everything CI runs
+make test           # unit tests, plus the bash and zsh end-to-end test
+make build          # dist/cctx
+make install        # the binary, into GOBIN or ~/go/bin
+```
+
+## Rules that must not regress
+
+- cctx never deletes a user's files, except `migrate --prune`. That deletes only a file whose copy in the target is byte-identical, and never one that belongs to an open session.
+- The path exported as `CLAUDE_CONFIG_DIR` is the profile folder exactly as `profiles.Dir` builds it: cleaned, with symlinks left unresolved. Claude Code keys each profile's Keychain login to that string, so changing how it's built signs every user out.
+- Every value written into the eval file goes through `shell.Quote`.
+- Writes to `settings.json` go through `settings.Save`, which replaces the file atomically, and merges keep every key cctx doesn't manage.
+
+## Code comments
+
+Comment only where the code can't explain itself: a non-obvious reason, a workaround, a tricky edge case. No comment that restates the code, and no comment that narrates history or what a later change will do.
+
+## Go rules
+
+- Format with the pinned golangci-lint (gofumpt and goimports). Lint stays at zero issues; fix the cause rather than adding `//nolint`.
+- Wrap errors with what was being attempted. Never panic for an expected condition.
+- Error messages say what went wrong and what to do about it, in plain words.
+
+## Tests
+
+Test where a mistake would be silent, costly or likely to come back: path handling, the eval file's quoting, settings merges, what `migrate` copies and deletes, and the contract between the binary and the shell function. Help text and wording get no tests. Tests take their environment through `MainWithEnv` and a temporary `HOME`, never `t.Setenv`, so they run in parallel.
+
+## Documentation
+
+- Documentation is written for the people using cctx. It describes the tool as it is: never what's being built, what's coming next, or how the work was done.
+- UK English and sentence-case headings.
+- Update the README in the same change as the behaviour it describes.
+
+## Git and pull requests
+
+- A branch per piece of work, then a pull request into `main`. CI must be green before merging.
+- Conventional Commit subjects (`feat:`, `fix:`, `docs:`, `chore:`, `refactor:`, `test:`, `build:`, `ci:`, `deps:`). The subject names what the commit changes, specifically enough that someone scanning `git log` knows what's in it: `feat: add cctx migrate --prune`, never vague subjects such as "update files", "misc fixes" or "start the repository".
+- Commit bodies and pull request descriptions say what changed and why, and how it was checked where that tells the reader something. They're written for people: no narration of the work in progress or of what a later change will do.
+- Write user-facing changes under `## Unreleased` in `CHANGELOG.md` in the same pull request.
+- Only real people appear in Git history: no AI co-author trailers, session trailers or "generated with" footers in commits or pull requests.
+- Don't commit, push or open pull requests unless asked.

@@ -1,0 +1,165 @@
+name: Build and Validate
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-and-validate-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  GOTOOLCHAIN: local
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  changes:
+    name: Plan the jobs
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: read
+      pull-requests: read
+      statuses: read
+    outputs:
+      tree: ${{ steps.plan.outputs.tree }}
+      go: ${{ steps.plan.outputs.go }}
+      workflows: ${{ steps.plan.outputs.workflows }}
+
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - name: Work out which jobs this change needs
+        id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash scripts/ci/plan-jobs.sh >> "${GITHUB_OUTPUT}"
+
+  go:
+    name: Go
+    needs: changes
+    if: needs.changes.outputs.go == 'true'
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: go.sum
+
+      # The end-to-end test runs the shell integration under both bash and zsh.
+      - name: Install zsh
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq zsh
+
+      - name: Check formatting
+        run: make fmt-check
+
+      - name: Vet
+        run: make vet
+
+      - name: Lint
+        uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
+        with:
+          version-file: .golangci-lint-version
+
+      - name: Test
+        run: make test
+
+      - name: Check for known vulnerabilities
+        run: make vuln
+
+      - name: Build
+        run: make build
+
+      - name: Smoke-test the binary
+        run: |
+          ./dist/cctx version --output json | tee "${RUNNER_TEMP}/version.json"
+          grep -F '"binary": "cctx"' "${RUNNER_TEMP}/version.json"
+
+  workflows:
+    name: Workflows
+    needs: changes
+    if: needs.changes.outputs.workflows == 'true'
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: go.sum
+
+      - name: Lint workflows
+        run: make actionlint
+
+      - name: Check shell scripts
+        run: make shellcheck
+
+  checks:
+    name: All checks
+    needs: [changes, go, workflows]
+    if: always()
+    runs-on: ubuntu-latest
+    permissions:
+      statuses: write
+
+    steps:
+      - name: Check every job this change needs passed
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: |
+          jq -r '
+            .changes.outputs as $need |
+            if .changes.result != "success" then "changes: \(.changes.result)"
+            else del(.changes) | to_entries[] |
+              select(.value.result != "success" and (.value.result != "skipped" or $need[.key] == "true")) |
+              "\(.key): \(.value.result)"
+            end
+          ' <<<"${NEEDS}" > "${RUNNER_TEMP}/failed"
+          if [[ -s "${RUNNER_TEMP}/failed" ]]; then
+            while read -r line; do echo "::error::${line}"; done < "${RUNNER_TEMP}/failed"
+            exit 1
+          fi
+
+      # The push to main reads this and doesn't run again what this run passed
+      # on the same tree (scripts/ci/plan-jobs.sh). Only that saving depends on
+      # it, so failing to write it, as a fork's or Dependabot's read-only token
+      # does, only warns.
+      - name: Record the tree they passed on
+        if: github.event_name == 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TREE: ${{ needs.changes.outputs.tree }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          if ! gh api --silent "repos/${GITHUB_REPOSITORY}/statuses/${HEAD_SHA}" -f state=success \
+              -f context=tested-tree -f description="${TREE}" -f target_url="${RUN_URL}"; then
+            echo "::warning::Couldn't record the tested tree, so the push to main will run its jobs again."
+          fi
