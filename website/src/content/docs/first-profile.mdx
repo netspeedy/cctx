@@ -1,0 +1,124 @@
+---
+title: Your first profile
+description: Create a work profile with a team's rules, sign Claude Code in to it once, check the rules load, and switch back out.
+---
+
+import NextSteps from "../../components/NextSteps.astro";
+
+This walks one profile from creation to its first Claude Code session: a `work` profile that carries
+a team's rules, signed in once and then left again. It assumes the shell function is loaded, which
+[Install and shell setup](/cctx/installation/) covers.
+
+## See what's there
+
+`cctx` on its own lists your profiles. Before the first one, it says where they'll go:
+
+```bash
+cctx
+```
+
+```text title="Output"
+No profiles in ~/.claude/profiles yet. Create one with: cctx new NAME
+```
+
+## Create the profile
+
+Create `work`, and clone the team's rules repository into it:
+
+```bash
+cctx new work --rules git@github.com:acme/claude-rules.git
+```
+
+```text title="Output"
+Created profile "work" in ~/.claude/profiles/work. Switch to it with: cctx work
+```
+
+The profile is the folder `~/.claude/profiles/work`. The rules are a git checkout in its `rules/`
+folder, and cctx has written a `settings.json` beside it that keeps the rules repository's README and
+plugin folder from being loaded as rules. Leave out `--rules` for a profile without rules; you can
+add them later with `cctx rules clone`.
+
+## Switch to it
+
+```bash
+cctx work
+```
+
+```text title="Output"
+Switched to profile "work".
+```
+
+Only this terminal moved. Other terminals, and Claude Code sessions that are already running, stay
+where they were. The list now marks `work` as active:
+
+```bash
+cctx
+```
+
+```text title="Output"
+* work
+```
+
+## Sign in
+
+Start Claude Code in this terminal:
+
+```bash
+claude
+```
+
+The profile has no login yet, so run `/login` in Claude Code and sign in. You only do this once.
+From then on every terminal on `work` uses this login, and the login you have in `~/.claude` is
+left as it was.
+
+## Check the rules are loaded
+
+In the same session, run `/memory`. It lists the memory files Claude Code loaded for the session,
+and the rules from the profile's `rules/` folder are among them. These are the files in that
+checkout:
+
+```bash
+ls -C ~/.claude/profiles/work/rules
+```
+
+```text title="Output"
+README.md  code-review.md  git.md  languages  plugins
+```
+
+`code-review.md`, `git.md` and the files under `languages/` are rules. `README.md` and `plugins/`
+aren't, and cctx's exclusions keep Claude Code from loading them.
+[Sharing rules with a team](/cctx/guides/sharing-rules/) has the full layout.
+
+## Switch back
+
+Leave Claude Code, then go back to where this terminal was before:
+
+```bash
+cctx -
+```
+
+```text title="Output"
+Using no profile: Claude Code's own ~/.claude.
+```
+
+This terminal was on no profile before `cctx work`, so that's where `cctx -` takes it. Run it again
+to return to `work`:
+
+```bash
+cctx -
+```
+
+```text title="Output"
+Switched to profile "work".
+```
+
+## Next steps
+
+<NextSteps
+  links={[
+    { title: "Moving an existing setup", href: "/cctx/guides/moving-an-existing-setup/", description: "Bring the history and memory already in ~/.claude into the profile." },
+    { title: "Sharing rules with a team", href: "/cctx/guides/sharing-rules/", description: "Lay out a rules repository, pull changes and push your own." },
+    { title: "How it works", href: "/cctx/how-it-works/", description: "What a switch changes, and where each profile's login lives." },
+    { title: "CLI reference", href: "/cctx/reference/cli/", description: "Every command, flag and environment variable." },
+  ]}
+/>

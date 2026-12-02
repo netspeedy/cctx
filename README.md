@@ -1,18 +1,40 @@
-# cctx
+<p align="center">
+  <img src="assets/cctx-readme-hero.svg" width="960" alt="cctx - work stays work, personal stays personal. Each profile keeps its own login, memory and rules, and cctx work switches one terminal and leaves the rest.">
+</p>
+
+<p align="center">
+  <a href="https://github.com/netspeedy/cctx/actions/workflows/build-and-validate.yml"><img src="https://img.shields.io/github/actions/workflow/status/netspeedy/cctx/build-and-validate.yml?branch=main&style=flat-square&label=validate" alt="Validate"></a>
+  <a href="https://github.com/netspeedy/cctx/releases"><img src="https://img.shields.io/github/v/release/netspeedy/cctx?sort=semver&style=flat-square" alt="Release"></a>
+  <a href="https://github.com/netspeedy/homebrew-tap"><img src="https://img.shields.io/badge/Homebrew-tap-FBB040?style=flat-square&logo=homebrew&logoColor=black" alt="Homebrew tap"></a>
+  <a href="go.mod"><img src="https://img.shields.io/github/go-mod/go-version/netspeedy/cctx?style=flat-square&logo=go&logoColor=white&color=00ADD8" alt="Go version from go.mod"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/github/license/netspeedy/cctx?style=flat-square" alt="MIT licence"></a>
+</p>
+
+---
 
 cctx switches Claude Code between profiles, one terminal at a time, the way kubectx switches Kubernetes contexts. Each profile is its own Claude Code folder, so it keeps its own login, memory, session history, settings and MCP servers, and two terminals can sit on two different profiles at once.
 
 A profile can also carry rules: a git checkout of Markdown files that Claude Code loads in every session on that profile. A team keeps its rules in a private repository, everyone clones it into their own profile, and `cctx pull` keeps them current, while each person's logins and history stay their own.
 
-Quick links: [Install](#install) · [Try it](#try-it) · [Rules](#rules) · [Moving an existing setup](#moving-an-existing-setup) · [How it works](#how-it-works)
+**Quick links:** [Install](#install) · [Try it](#try-it) · [Docs](https://netspeedy.github.io/cctx/) · [Moving an existing setup](https://netspeedy.github.io/cctx/guides/moving-an-existing-setup/) · [Sharing rules](https://netspeedy.github.io/cctx/guides/sharing-rules/) · [CLI reference](https://netspeedy.github.io/cctx/reference/cli/) · [Releases](https://github.com/netspeedy/cctx/releases)
 
 ## Install
 
-cctx is a single Go binary for macOS and Linux:
+cctx is a single binary for macOS and Linux:
+
+```bash
+brew install netspeedy/tap/cctx
+```
+
+> On recent Homebrew, new third-party taps require explicit trust. If installation is refused, run `brew trust netspeedy/tap` once, then install again.
+
+Or build it with Go:
 
 ```bash
 go install github.com/netspeedy/cctx/cmd/cctx@latest
 ```
+
+The [releases](https://github.com/netspeedy/cctx/releases) also have tarballs for each platform, with a `SHA256SUMS` file.
 
 Switching changes your shell's environment, which a program can't do by itself, so cctx comes with a small shell function. Add this line to `~/.zshrc` or `~/.bashrc` and open a new terminal:
 
@@ -97,7 +119,7 @@ A rules repository holds Markdown files at the top level or in folders. `README.
 | `cctx rules clone [--profile P] URL` | Clones a rules repository into a profile that doesn't have one. |
 | `cctx pull [PROFILE \| --all]` | Fast-forwards rules checkouts with `git pull --ff-only`. It never merges, rebases or stashes, and reports anything that can't fast-forward. |
 
-To change a rule, edit the file in the profile's `rules/` folder, commit and push. Everyone else picks it up with `cctx pull`. A change to a rules plugin needs `/reload-plugins`, or a new session, before Claude Code uses it.
+To change a rule, edit the file in the profile's `rules/` folder, commit and push. Everyone else picks it up with `cctx pull`. A change to a rules plugin needs `/reload-plugins`, or a new session, before Claude Code uses it. [Sharing rules with a team](https://netspeedy.github.io/cctx/guides/sharing-rules/) covers setting up a team's repository.
 
 ## Moving an existing setup
 
@@ -113,7 +135,7 @@ cctx migrate work --project ~/code/acme --settings
 
 A normal run only copies. Nothing in the source changes, files already in the profile are left alone, and sessions that are still open are skipped. Once the profile works, with your history showing in `claude --resume`, run the same command with `--prune` to remove the originals. It deletes only files whose copies in the profile are identical, and never touches an open session. Use `--dry-run` with either to see what would happen first.
 
-Prompt history (the up-arrow list), `tasks/`, and the folders you've trusted aren't migrated, so Claude Code asks once about each folder again.
+Prompt history (the up-arrow list), `tasks/`, and the folders you've trusted aren't migrated, so Claude Code asks once about each folder again. The [moving an existing setup](https://netspeedy.github.io/cctx/guides/moving-an-existing-setup/) guide walks through a whole move, step by step, with the output to expect.
 
 ## How it works
 
@@ -149,6 +171,8 @@ make install        # into GOBIN, or ~/go/bin
 ```
 
 The tests include an end-to-end run of the shell integration under bash and zsh against the built binary. Shellcheck runs in a pinned container, so `make check` needs Docker.
+
+The banner at the top of this README is generated, never drawn. To change its copy, layout, timing or mark, edit `scripts/readme/build_readme_hero.py` and run `make readme-hero`. That rebuilds the banner and the GitHub social preview card, `assets/cctx-social-card.png`, which is uploaded by hand under the repository's settings. It needs `uv` and Chrome or Chromium, and the first run downloads the pinned fonts. `--check` fails the build if the banner no longer matches the CLI it describes.
 
 Issues and pull requests are welcome. [AGENTS.md](AGENTS.md) has the conventions for changes.
 

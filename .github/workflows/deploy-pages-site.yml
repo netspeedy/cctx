@@ -1,0 +1,147 @@
+name: Deploy Pages Site
+
+on:
+  push:
+    branches:
+      - main
+  release:
+    types:
+      - published
+  workflow_run:
+    workflows:
+      - Release Assets
+    types:
+      - completed
+  workflow_dispatch:
+
+concurrency:
+  group: deploy-pages-site
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  build:
+    name: Build Pages Site
+    runs-on: ubuntu-latest
+    if: |
+      github.event_name != 'workflow_run' ||
+      github.event.workflow_run.conclusion == 'success'
+    permissions:
+      contents: read
+      pages: read
+
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_sha || github.sha }}
+
+      - name: Configure GitHub Pages
+        uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6.0.0
+
+      - name: Set up Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+          check-latest: true
+          cache: npm
+          cache-dependency-path: website/package-lock.json
+
+      - name: Resolve the latest release
+        id: latest
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh api "repos/${GITHUB_REPOSITORY}/releases/latest" --jq '{tag_name, html_url}' \
+              > "${RUNNER_TEMP}/latest-release.json" 2>/dev/null; then
+            echo "tag=$(jq -r '.tag_name' "${RUNNER_TEMP}/latest-release.json")" >> "${GITHUB_OUTPUT}"
+          else
+            echo 'null' > "${RUNNER_TEMP}/latest-release.json"
+            echo "tag=" >> "${GITHUB_OUTPUT}"
+          fi
+
+      # Each older line whose last release carries a docs archive is published beside the latest,
+      # under /<repo>/vX.Y/.
+      - name: Download archived docs
+        env:
+          GH_TOKEN: ${{ github.token }}
+          LATEST_TAG: ${{ steps.latest.outputs.tag }}
+          REPO_NAME: ${{ github.event.repository.name }}
+        run: |
+          set -euo pipefail
+
+          archives="${RUNNER_TEMP}/docs-archives"
+          mkdir -p "${archives}"
+          echo '[]' > "${RUNNER_TEMP}/docs-versions.json"
+          if [ -z "${LATEST_TAG}" ]; then
+            echo "Archived docs published: none" >> "${GITHUB_STEP_SUMMARY}"
+            exit 0
+          fi
+
+          current_line="$(sed -E 's/^(v[0-9]+\.[0-9]+)\..*/\1/' <<<"${LATEST_TAG}")"
+          gh api --paginate "repos/${GITHUB_REPOSITORY}/releases?per_page=100" \
+            --jq '.[] | select(.draft == false and .prerelease == false) | [.tag_name, ([.assets[].name] | join(" "))] | @tsv' \
+            | sort -t "$(printf '\t')" -k1,1 -rV \
+            | awk -F '\t' '{ line = $1; sub(/\.[0-9]+$/, "", line); if (!(line in seen)) { seen[line] = 1; print line "\t" $1 "\t" $2 } }' \
+            > "${RUNNER_TEMP}/release-lines.tsv"
+
+          versions='[]'
+          while IFS="$(printf '\t')" read -r line tag assets; do
+            asset="${REPO_NAME}-docs-${line}.tar.gz"
+            if [ "${line}" = "${current_line}" ] || [[ " ${assets} " != *" ${asset} "* ]]; then
+              continue
+            fi
+            mkdir -p "${archives}/${line}"
+            gh release download "${tag}" --pattern "${asset}" --output - | tar -xz --no-same-owner -C "${archives}/${line}"
+            versions="$(jq -c --arg version "${line}" --arg release "${tag}" '. + [{version: $version, release: $release}]' <<<"${versions}")"
+          done < "${RUNNER_TEMP}/release-lines.tsv"
+          printf '%s\n' "${versions}" > "${RUNNER_TEMP}/docs-versions.json"
+          printf 'Archived docs published: %s\n' "$(jq -r 'map(.version) | join(", ") | if . == "" then "none" else . end' <<<"${versions}")" >> "${GITHUB_STEP_SUMMARY}"
+
+      - name: Build and check the site
+        run: |
+          # The site reads the release details at build time.
+          metadata="${RUNNER_TEMP}/website-metadata.json"
+          jq -n \
+            --slurpfile latest "${RUNNER_TEMP}/latest-release.json" \
+            --slurpfile docs_versions "${RUNNER_TEMP}/docs-versions.json" \
+            '{latest_release: $latest[0], docs_versions: $docs_versions[0]}' > "${metadata}"
+
+          make website-install
+          SITE_METADATA_FILE="${metadata}" make website-build
+          # The archived lines go in before the check, so it follows the version menu's links into them.
+          for archive in "${RUNNER_TEMP}"/docs-archives/*/; do
+            [ -d "${archive}" ] || continue
+            cp -a "${archive%/}" website/dist/
+          done
+          make website-check
+          touch website/dist/.nojekyll
+
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
+        with:
+          path: website/dist
+
+  deploy:
+    name: Deploy Pages Site
+    needs:
+      - build
+    runs-on: ubuntu-latest
+    permissions:
+      id-token: write
+      pages: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
