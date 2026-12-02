@@ -1,0 +1,79 @@
+name: Refresh Build Tooling Pins
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "17 5 * * 1"
+
+concurrency:
+  group: refresh-build-tooling-pins
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  refresh:
+    name: Refresh Build Tooling Pins
+    if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    runs-on: ubuntu-latest
+
+    steps:
+      # A pull request opened with GITHUB_TOKEN would start no checks and never merge itself.
+      - name: Check the automerge token
+        env:
+          AUTOMATION_AUTOMERGE_TOKEN: ${{ secrets.AUTOMATION_AUTOMERGE_TOKEN }}
+        run: |
+          if [[ -z "${AUTOMATION_AUTOMERGE_TOKEN}" ]]; then
+            echo "::error::AUTOMATION_AUTOMERGE_TOKEN is required to open the refresh pull request"
+            exit 1
+          fi
+
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: stable
+          cache: false
+
+      - name: Move the pins to the latest releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: make refresh-go-toolchain
+
+      # A new Go toolchain changes the binary, so it's a build: change that releases.
+      - name: Choose the commit type
+        id: kind
+        run: |
+          if git diff --quiet -- go.mod; then
+            echo "type=chore" >> "${GITHUB_OUTPUT}"
+          else
+            echo "type=build" >> "${GITHUB_OUTPUT}"
+          fi
+
+      - name: Open or update the pull request
+        uses: peter-evans/create-pull-request@3ffccacd46053766916f087ce41d627c0b8cf2d1 # v8.1.3
+        with:
+          token: ${{ secrets.AUTOMATION_AUTOMERGE_TOKEN }}
+          add-paths: |
+            go.mod
+            .golangci-lint-version
+            Makefile
+          branch: automation/refresh-go-toolchain
+          author: netspeedybot <45371234+netspeedybot@users.noreply.github.com>
+          committer: netspeedybot <45371234+netspeedybot@users.noreply.github.com>
+          commit-message: "${{ steps.kind.outputs.type }}: refresh build tooling pins"
+          title: "${{ steps.kind.outputs.type }}: refresh build tooling pins"
+          body: Moves the Go toolchain, golangci-lint, govulncheck, actionlint and the shellcheck image to their latest releases.
+          delete-branch: true
+          labels: |
+            dependencies
+            go

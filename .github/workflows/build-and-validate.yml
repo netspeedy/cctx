@@ -36,6 +36,7 @@ jobs:
       tree: ${{ steps.plan.outputs.tree }}
       go: ${{ steps.plan.outputs.go }}
       workflows: ${{ steps.plan.outputs.workflows }}
+      changelog: ${{ steps.plan.outputs.changelog }}
 
     steps:
       - name: Check out the repository
@@ -121,9 +122,39 @@ jobs:
       - name: Check shell scripts
         run: make shellcheck
 
+      - name: Test the automated update merge guards
+        run: make dependabot-merge-test
+
+      - name: Test the changelog checks
+        run: make changelog-check-test
+
+      - name: Test the release scripts
+        run: make release-scripts-test
+
+      - name: Check the Homebrew formula
+        run: make formula-check
+
+  changelog:
+    name: Changelog
+    needs: changes
+    if: needs.changes.outputs.changelog == 'true'
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+
+      # HEAD^1 is main for a pull request's merge commit, and the commit before for a push.
+      - name: Check new changelog entries are under Unreleased
+        if: github.event_name == 'pull_request' || github.event_name == 'push'
+        run: bash scripts/release/check-changelog.sh placement HEAD^1 HEAD
+
   checks:
     name: All checks
-    needs: [changes, go, workflows]
+    needs: [changes, go, workflows, changelog]
     if: always()
     runs-on: ubuntu-latest
     permissions:

@@ -1,0 +1,114 @@
+name: Publish Homebrew Formula
+
+on:
+  push:
+    tags:
+      - v*
+  workflow_dispatch:
+    inputs:
+      release_ref:
+        description: Stable release tag to publish, for example v1.0.0
+        required: false
+        type: string
+
+concurrency:
+  group: publish-homebrew-${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || inputs.release_ref || github.ref_name }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  CHECKOUT_REF: ${{ github.event_name == 'workflow_dispatch' && inputs.release_ref || github.sha }}
+  RELEASE_REF: ${{ github.event_name == 'workflow_dispatch' && inputs.release_ref || github.ref_name }}
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  publish:
+    name: Publish Homebrew Formula
+    if: >-
+      (startsWith(github.ref, 'refs/tags/v') && !contains(github.ref_name, '-rc.')) ||
+      (github.event_name == 'workflow_dispatch' && startsWith(inputs.release_ref || '', 'v') && !contains(inputs.release_ref || '', '-rc.'))
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Check the release automation token
+        env:
+          RELEASE_AUTOMATION_TOKEN: ${{ secrets.RELEASE_AUTOMATION_TOKEN }}
+        run: |
+          if [[ -z "${RELEASE_AUTOMATION_TOKEN}" ]]; then
+            echo "::error::RELEASE_AUTOMATION_TOKEN is required to push the formula to the tap"
+            exit 1
+          fi
+
+      - name: Check out the tag
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ env.CHECKOUT_REF }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Check it's a stable release tag on main
+        run: |
+          if [[ ! "${RELEASE_REF}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::${RELEASE_REF} isn't vX.Y.Z"
+            exit 1
+          fi
+          if ! git merge-base --is-ancestor HEAD origin/main; then
+            echo "::error::${RELEASE_REF} isn't on main"
+            exit 1
+          fi
+
+      # Release Assets builds the tarballs at the same time, so wait for their checksums.
+      - name: Download the release's checksums
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for attempt in $(seq 1 30); do
+            if gh release download "${RELEASE_REF}" --pattern SHA256SUMS --dir "${RUNNER_TEMP}" --clobber 2>/dev/null; then
+              exit 0
+            fi
+            echo "Waiting for the release's SHA256SUMS (attempt ${attempt}/30)..."
+            sleep 10
+          done
+          echo "::error::${RELEASE_REF} has no SHA256SUMS"
+          exit 1
+
+      - name: Render and check the formula
+        run: |
+          bash scripts/release/render-formula.sh "${RELEASE_REF}" "${RUNNER_TEMP}/SHA256SUMS" > "${RUNNER_TEMP}/cctx.rb"
+          bash scripts/release/check-formula.sh "${RUNNER_TEMP}/cctx.rb" "${RELEASE_REF}" "${RUNNER_TEMP}/SHA256SUMS"
+
+      - name: Publish it to the tap
+        env:
+          GH_TOKEN: ${{ secrets.RELEASE_AUTOMATION_TOKEN }}
+        run: |
+          tap="${GITHUB_REPOSITORY_OWNER}/homebrew-tap"
+          work="${RUNNER_TEMP}/tap"
+          gh repo clone "${tap}" "${work}" -- --depth=1
+          mkdir -p "${work}/Formula"
+          cp "${RUNNER_TEMP}/cctx.rb" "${work}/Formula/cctx.rb"
+          cd "${work}"
+          git add Formula/cctx.rb
+          if git diff --cached --quiet; then
+            echo "Formula/cctx.rb is already ${RELEASE_REF}."
+            exit 0
+          fi
+          git -c user.name=netspeedybot -c user.email=45371234+netspeedybot@users.noreply.github.com \
+            commit -q -m "chore: update cctx formula for ${RELEASE_REF}"
+          git remote set-url origin "https://x-access-token:${GH_TOKEN}@github.com/${tap}.git"
+          # Other tools publish to the same tap, but never to this file, so a rebase is safe.
+          for attempt in 1 2 3 4 5; do
+            if git push -q; then
+              exit 0
+            fi
+            echo "The tap moved (attempt ${attempt}/5); rebasing onto it."
+            sleep "$((attempt * 5))"
+            git -c user.name=netspeedybot -c user.email=45371234+netspeedybot@users.noreply.github.com \
+              pull -q --rebase
+          done
+          echo "::error::Couldn't push Formula/cctx.rb to ${tap}"
+          exit 1

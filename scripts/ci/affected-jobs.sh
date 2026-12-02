@@ -7,7 +7,7 @@
 # Usage: git diff --name-only --no-renames BASE HEAD | bash scripts/ci/affected-jobs.sh
 set -euo pipefail
 
-jobs=(go workflows)
+jobs=(go workflows changelog)
 for job in "${jobs[@]}"; do printf -v "need_${job}" false; done
 need() {
   local job
@@ -21,8 +21,9 @@ else
     [[ -n "${path}" ]] || continue
     case "${path}" in
     .github/workflows/build-and-validate.yml | scripts/ci/* | Makefile) need "${jobs[@]}" ;;
-    .github/*) need workflows ;;
+    .github/* | scripts/dependabot/* | scripts/release/*) need workflows ;;
     go.mod | go.sum | cmd/* | internal/* | *.go | .golangci.yml | .golangci-lint-version | scripts/toolchain/*) need go ;;
+    CHANGELOG.md) need changelog ;;
     *.md | LICENSE | .gitignore) ;;
     *) need "${jobs[@]}" ;;
     esac
