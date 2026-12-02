@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"fmt"
 
+	"github.com/spf13/pflag"
+
 	"github.com/netspeedy/cctx/internal/buildinfo"
 	"github.com/netspeedy/cctx/internal/shell"
 )
@@ -30,13 +32,19 @@ func (a *app) initShell(args []string) error {
 	return err
 }
 
-func (a *app) version(args []string) error {
+func versionFlags(output *string) *pflag.FlagSet {
 	fs := newFlagSet("version")
-	output := fs.String("output", "text", "text or json")
+	fs.StringVar(output, "output", "text", "text or json")
+	return fs
+}
+
+func (a *app) version(args []string) error {
+	var output string
+	fs := versionFlags(&output)
 	if err := parse(fs, args); err != nil {
 		return err
 	}
-	switch *output {
+	switch output {
 	case "json":
 		enc := json.NewEncoder(a.stdout)
 		enc.SetIndent("", "  ")
@@ -45,6 +53,6 @@ func (a *app) version(args []string) error {
 		_, err := fmt.Fprintln(a.stdout, buildinfo.Summary("cctx"))
 		return err
 	default:
-		return fmt.Errorf("--output is text or json, not %q: %w", *output, errUsage)
+		return fmt.Errorf("--output is text or json, not %q: %w", output, errUsage)
 	}
 }

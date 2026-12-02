@@ -1,0 +1,184 @@
+---
+title: CLI reference
+description: Every cctx command and every flag, with the environment variables it reads.
+---
+
+import FlagTable from "../../../components/FlagTable.astro";
+
+{/*
+  internal/cli's TestCLIReferenceCoversEveryFlag reads the exports below. Each one lists the flags
+  of one command, and the test fails when a flag is missing from its command's list, when a list
+  names a flag that command doesn't take, or when a short form is paired with the wrong long one.
+*/}
+
+export const newFlags = [
+  { flag: "--rules", arg: "URL", description: "Clone this git repository into the new profile's `rules/` folder." },
+];
+
+export const rulesCloneFlags = [
+  { flag: "--profile", arg: "NAME", description: "The profile to clone into. Without it, the active profile." },
+];
+
+export const pullFlags = [
+  { flag: "--all", description: "Pull every profile's rules. Profiles without a rules checkout are reported and skipped." },
+];
+
+export const migrateFlags = [
+  { flag: "--project", arg: "DIR", repeatable: true, description: "Copy the history and memory of every session started in DIR or a folder under it." },
+  { flag: "--exclude", arg: "DIR", repeatable: true, description: "Leave out sessions started in DIR or a folder under it." },
+  { flag: "--path", arg: "PATH", repeatable: true, description: "Copy a file or folder as it is, relative to the Claude folder, such as `agents` or `commands/review.md`." },
+  { flag: "--settings", description: "Merge the source's `settings.json` into the profile's. Keys already in the profile win." },
+  { flag: "--from", arg: "PROFILE", description: "Copy from this profile instead of `~/.claude`." },
+  { flag: "--prune", description: "Delete source files whose copies in the profile are identical, instead of copying." },
+  { flag: "--dry-run", description: "Show what would happen and change nothing." },
+  { short: "-h", flag: "--help", description: "Print the migrate options." },
+];
+
+export const versionFlags = [
+  { flag: "--output", arg: "FORMAT", default: "text", description: "`text` or `json`." },
+];
+
+## Usage
+
+```bash
+cctx [NAME | - | -c | -u]
+cctx new NAME [--rules URL]
+cctx rules [PROFILE]
+cctx rules clone [--profile NAME] URL
+cctx pull [PROFILE | --all]
+cctx migrate TO [options]
+cctx init [zsh | bash]
+cctx version [--output text | json]
+cctx help
+```
+
+Flags can go before or after a command's arguments, and a flag's value follows it after a space or
+an equals sign, as in `--rules URL` or `--rules=URL`.
+
+## Switching
+
+These change the terminal you run them in, so they need the shell function from
+`eval "$(cctx init)"`. Without it they stop with an error that says how to load it.
+
+| Command | What it does |
+| --- | --- |
+| `cctx` | Lists the profiles, marks the active one with `*` and `CCTX_DEFAULT` with `(default)`. In a terminal with fzf installed it opens a picker instead, and switches to the profile you pick. |
+| `cctx NAME` | Switches this terminal to the profile. |
+| `cctx -` | Switches back to the profile this terminal was on before, or to no profile if that's where it was. |
+| `cctx -u`, `cctx --unset` | Uses no profile: Claude Code's own `~/.claude`. |
+| `cctx -c`, `cctx --current` | Prints the active profile. With no profile active it prints an error and exits with status 1. |
+
+Listing the profiles and `cctx -c` don't change anything, so they also work without the shell
+function.
+
+## cctx new
+
+Creates a profile: a folder under `~/.claude/profiles` with a `settings.json` that keeps the default
+folder's instructions out of it. [How it works](/cctx/how-it-works/) explains what that file holds.
+
+<FlagTable flags={newFlags} />
+
+A profile name is lower-case letters, digits, dots, dashes and underscores, starting with a letter or
+digit. The names of cctx's own commands (`help`, `init`, `migrate`, `new`, `pull`, `rules` and
+`version`) can't be profiles.
+
+## cctx rules
+
+```bash
+cctx rules [PROFILE]
+```
+
+Shows a profile's rules checkout: its remote, its branch, how far it is behind and ahead of its
+upstream as of the last fetch, and how many files have uncommitted changes. It doesn't fetch. Without
+a profile name it shows the active profile's. It takes no flags.
+
+## cctx rules clone
+
+```bash
+cctx rules clone [--profile NAME] URL
+```
+
+Clones a rules repository into a profile whose `rules/` folder is missing or empty, then adds its
+excludes and plugin to the profile's settings. [Sharing rules with a team](/cctx/guides/sharing-rules/)
+covers the repository's layout.
+
+<FlagTable flags={rulesCloneFlags} />
+
+## cctx pull
+
+```bash
+cctx pull [PROFILE | --all]
+```
+
+Fast-forwards rules checkouts with `git pull --ff-only`. It never merges, rebases or stashes. A
+checkout that can't fast-forward is reported as failed, the rest still update, and cctx exits with
+status 1. Without a profile name or `--all` it pulls the active profile's rules.
+
+<FlagTable flags={pullFlags} />
+
+## cctx migrate
+
+```bash
+cctx migrate TO [options]
+```
+
+Copies Claude Code history and files into profile `TO`, from `~/.claude` or from another profile.
+It needs at least one of `--project`, `--path` or `--settings`. A normal run only copies: nothing in
+the source changes, and files already in the profile are left alone. Sessions that are still open
+are always skipped. [Moving an existing setup](/cctx/guides/moving-an-existing-setup/) walks through
+it.
+
+<FlagTable flags={migrateFlags} />
+
+`--project` and `--exclude` take a folder you work in, such as `~/code/acme`, not a path inside the
+Claude folder. A relative folder is taken from where you run the command.
+
+## cctx init
+
+```bash
+cctx init [zsh | bash]
+```
+
+Prints the shell integration: the `cctx` function, the `cctx_ps1` prompt segment and tab completion.
+Without a shell name it uses the shell that ran it, then `SHELL`. It takes no flags.
+[Install and shell setup](/cctx/installation/) shows where the line goes.
+
+## cctx version
+
+Prints the version, the commit and the build date. `cctx --version` does the same.
+
+<FlagTable flags={versionFlags} />
+
+## cctx help
+
+Prints a summary of the commands and the environment variables. `cctx -h` and `cctx --help` do the
+same.
+
+## Environment
+
+| Variable | What it does |
+| --- | --- |
+| `CCTX_DEFAULT` | The profile new terminals start on. Set it before the `eval` line. |
+| `CCTX_PROFILES` | The folder that holds the profiles, as an absolute path. The default is `~/.claude/profiles`. |
+| `CCTX_IGNORE_FZF` | Set to anything to list the profiles instead of opening the fzf picker. |
+
+cctx sets these itself, for the shell function and the prompt segment:
+
+| Variable | What it holds |
+| --- | --- |
+| `CLAUDE_CONFIG_DIR` | The active profile's folder. Unset when no profile is active. This is the variable Claude Code reads. |
+| `CCTX_PROFILE` | The active profile's name. Empty after `cctx -u`, which tells new shells that "no profile" was chosen on purpose. |
+| `CCTX_PREVIOUS` | The profile the terminal was on before the last switch, for `cctx -`. |
+
+The shell integration also runs `cctx --quiet NAME` to start a new terminal on `CCTX_DEFAULT`, and
+`cctx __complete` for tab completion. Neither is meant to be run by hand.
+
+## Exit status
+
+cctx exits with 0 when the command worked and 1 when it didn't. Errors go to standard error, and a
+mistake in how a command was called is followed by a pointer to `cctx help`:
+
+```text
+cctx: new takes one profile name
+Run `cctx help` for usage.
+```

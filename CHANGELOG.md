@@ -4,6 +4,10 @@ All notable changes to cctx are recorded here. The format follows [Keep a Change
 
 ## Unreleased
 
+### Added
+
+- A documentation site at https://netspeedy.github.io/cctx/, with guides to setting up, moving an existing `~/.claude` into profiles and sharing rules with a team, and a reference for every command and flag.
+
 ## [0.1.0] - 2026-12-02
 
 ### Added

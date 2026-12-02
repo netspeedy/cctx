@@ -1,0 +1,153 @@
+---
+title: Install and shell setup
+description: Install cctx, load its shell function in zsh or bash, and set up a default profile, the prompt segment and tab completion.
+---
+
+import { TabItem, Tabs } from "@astrojs/starlight/components";
+import InstallTabs from "../../components/InstallTabs.astro";
+import NextSteps from "../../components/NextSteps.astro";
+
+cctx is a single binary for macOS and Linux, and a small shell function that zsh or bash loads when
+it starts. Switching profile changes your shell's environment, which a program can't do from outside
+the shell, so the binary works out what to change and the function applies it.
+
+## Install cctx
+
+<InstallTabs />
+
+Check it's on your `PATH`:
+
+```bash
+cctx version
+```
+
+## Load the shell function
+
+Add this line to the end of `~/.zshrc` if you use zsh, or `~/.bashrc` if you use bash:
+
+```bash
+eval "$(cctx init)"
+```
+
+`cctx init` prints the `cctx` function, the `cctx_ps1` prompt segment and tab completion for the
+shell that runs it. It recognises zsh and bash from the process that started it, then from `SHELL`.
+If it can't tell, it says so, and you can name the shell instead:
+
+```bash
+eval "$(cctx init zsh)"
+```
+
+Open a new terminal so the line takes effect, then make a profile to try it:
+
+```bash
+cctx new work
+```
+
+```text title="Output"
+Created profile "work" in ~/.claude/profiles/work. Switch to it with: cctx work
+```
+
+Switch to it:
+
+```bash
+cctx work
+```
+
+```text title="Output"
+Switched to profile "work".
+```
+
+Without the function, switching stops and tells you what's missing:
+
+```text title="Output"
+cctx: the cctx shell function isn't loaded in this terminal, so it can't switch. Add this line to ~/.zshrc or ~/.bashrc and open a new terminal:
+  eval "$(cctx init)"
+```
+
+Only switching needs the function. `cctx new`, `cctx rules`, `cctx pull` and `cctx migrate` work in
+any terminal.
+
+## Start new terminals on a profile
+
+A new terminal starts with no profile, which means Claude Code's own `~/.claude`. To start new
+terminals on a profile instead, set `CCTX_DEFAULT` before the `eval` line:
+
+```bash
+export CCTX_DEFAULT=personal
+eval "$(cctx init)"
+```
+
+The integration reads `CCTX_DEFAULT` as it loads, so the `export` has to come first. With a
+`personal` profile, a new terminal lists it as active and as the default:
+
+```bash
+cctx
+```
+
+```text title="Output"
+* personal (default)
+  work
+```
+
+A shell started from another one, such as a subshell, keeps the profile it inherited instead,
+including no profile after `cctx -u`. In a terminal on `work`, a subshell is on `work` too:
+
+```bash
+bash -c 'eval "$(cctx init)"; cctx -c'
+```
+
+```text title="Output"
+work
+```
+
+## Show the profile in your prompt
+
+`cctx_ps1` prints `(claude:work) ` when the terminal is on `work`, and nothing on the default profile,
+so your prompt only changes when a terminal is somewhere other than usual. Add it after the `eval`
+line:
+
+<Tabs syncKey="shell">
+<TabItem label="zsh">
+
+```bash
+setopt prompt_subst
+PROMPT='$(cctx_ps1)'"${PROMPT}"
+```
+
+</TabItem>
+<TabItem label="bash">
+
+```bash
+PS1='$(cctx_ps1)'"${PS1}"
+```
+
+</TabItem>
+</Tabs>
+
+zsh only runs the command in `PROMPT` with the `prompt_subst` option set. Many zsh setups set it
+already, and setting it twice does no harm. [Prompt and completion](/cctx/reference/prompt-and-completion/)
+lists what the segment prints in every state.
+
+## Tab completion
+
+The integration also completes profile names and cctx's commands after `cctx`. In bash it works as
+soon as the `eval` line runs. In zsh it needs the completion system, so `compinit` has to run before
+the `eval` line:
+
+```bash
+autoload -Uz compinit && compinit
+eval "$(cctx init)"
+```
+
+If your setup already runs `compinit`, put the `eval` line after it.
+
+## Next steps
+
+<NextSteps
+  links={[
+    { title: "Your first profile", href: "/cctx/first-profile/", description: "Create a profile with a team's rules, sign in once and switch back out." },
+    { title: "Moving an existing setup", href: "/cctx/guides/moving-an-existing-setup/", description: "Copy the history you already have in ~/.claude into your profiles." },
+    { title: "Prompt and completion", href: "/cctx/reference/prompt-and-completion/", description: "What cctx_ps1 prints in each state, and how completion works." },
+    { title: "CLI reference", href: "/cctx/reference/cli/", description: "Every command, flag and environment variable." },
+  ]}
+/>
