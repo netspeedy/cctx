@@ -7,6 +7,8 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/spf13/pflag"
+
 	"github.com/netspeedy/cctx/internal/migrate"
 	"github.com/netspeedy/cctx/internal/profiles"
 )
@@ -29,27 +31,40 @@ Options:
 Sessions that are still open are always left alone.
 `
 
-func (a *app) migrate(args []string) error {
+type migrateOptions struct {
+	from                      string
+	projects, excludes, paths []string
+	settings, prune, dryRun   bool
+	help                      bool
+}
+
+func migrateFlags(o *migrateOptions) *pflag.FlagSet {
 	fs := newFlagSet("migrate")
-	from := fs.String("from", "", "")
-	projects := fs.StringArray("project", nil, "")
-	excludes := fs.StringArray("exclude", nil, "")
-	paths := fs.StringArray("path", nil, "")
-	withSettings := fs.Bool("settings", false, "")
-	prune := fs.Bool("prune", false, "")
-	dryRun := fs.Bool("dry-run", false, "")
-	help := fs.BoolP("help", "h", false, "")
+	fs.StringVar(&o.from, "from", "", "")
+	fs.StringArrayVar(&o.projects, "project", nil, "")
+	fs.StringArrayVar(&o.excludes, "exclude", nil, "")
+	fs.StringArrayVar(&o.paths, "path", nil, "")
+	fs.BoolVar(&o.settings, "settings", false, "")
+	fs.BoolVar(&o.prune, "prune", false, "")
+	fs.BoolVar(&o.dryRun, "dry-run", false, "")
+	fs.BoolVarP(&o.help, "help", "h", false, "")
+	return fs
+}
+
+func (a *app) migrate(args []string) error {
+	var o migrateOptions
+	fs := migrateFlags(&o)
 	if err := parse(fs, args); err != nil {
 		return err
 	}
-	if *help {
+	if o.help {
 		_, err := io.WriteString(a.stdout, migrateUsage)
 		return err
 	}
 	if fs.NArg() != 1 {
 		return fmt.Errorf("migrate takes one target profile: %w", errUsage)
 	}
-	if len(*projects) == 0 && len(*paths) == 0 && !*withSettings {
+	if len(o.projects) == 0 && len(o.paths) == 0 && !o.settings {
 		return fmt.Errorf("say what to migrate with --project, --path or --settings: %w", errUsage)
 	}
 	_, target, err := a.profileArg(fs.Arg(0))
@@ -60,23 +75,23 @@ func (a *app) migrate(args []string) error {
 	if err != nil {
 		return err
 	}
-	if *from != "" {
-		if _, source, err = a.profileArg(*from); err != nil {
+	if o.from != "" {
+		if _, source, err = a.profileArg(o.from); err != nil {
 			return err
 		}
 	}
 	opts := migrate.Options{
 		Source:   source,
 		Target:   target,
-		Paths:    *paths,
-		Settings: *withSettings,
-		Prune:    *prune,
-		DryRun:   *dryRun,
+		Paths:    o.paths,
+		Settings: o.settings,
+		Prune:    o.prune,
+		DryRun:   o.dryRun,
 	}
-	if opts.Projects, err = a.absolute(*projects); err != nil {
+	if opts.Projects, err = a.absolute(o.projects); err != nil {
 		return err
 	}
-	if opts.Excludes, err = a.absolute(*excludes); err != nil {
+	if opts.Excludes, err = a.absolute(o.excludes); err != nil {
 		return err
 	}
 	report, err := migrate.Run(opts)

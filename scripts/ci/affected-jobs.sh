@@ -7,7 +7,7 @@
 # Usage: git diff --name-only --no-renames BASE HEAD | bash scripts/ci/affected-jobs.sh
 set -euo pipefail
 
-jobs=(go workflows changelog)
+jobs=(go workflows changelog website)
 for job in "${jobs[@]}"; do printf -v "need_${job}" false; done
 need() {
   local job
@@ -22,9 +22,12 @@ else
     case "${path}" in
     .github/workflows/build-and-validate.yml | scripts/ci/* | Makefile) need "${jobs[@]}" ;;
     .github/* | scripts/dependabot/* | scripts/release/*) need workflows ;;
+    # The Go tests check the CLI reference page against the flags.
+    internal/cli/* | website/src/content/docs/reference/cli.mdx) need go website ;;
     go.mod | go.sum | cmd/* | internal/* | *.go | .golangci.yml | .golangci-lint-version | scripts/toolchain/*) need go ;;
+    website/*) need website ;;
     CHANGELOG.md) need changelog ;;
-    *.md | LICENSE | .gitignore) ;;
+    *.md | LICENSE | .gitignore | assets/* | scripts/readme/*) ;;
     *) need "${jobs[@]}" ;;
     esac
     if [[ "${path}" == *.sh ]]; then need workflows; fi

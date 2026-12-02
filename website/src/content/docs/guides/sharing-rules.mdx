@@ -1,0 +1,260 @@
+---
+title: Sharing rules with a team
+description: Keep a team's Claude Code rules in a private git repository, clone it into each person's profile, pull changes and push your own.
+---
+
+import NextSteps from "../../../components/NextSteps.astro";
+
+Claude Code loads every Markdown file in a profile's `rules/` folder, in every session on that
+profile. With cctx that folder is a git checkout, so a team can keep its rules in one repository.
+Everyone clones it into their own profile and `cctx pull` keeps it current, while each person's
+login, history and memory stay their own.
+
+## Lay out the repository
+
+A rules repository is Markdown files, at the top level or in folders:
+
+```text title="claude-rules"
+claude-rules/
+├── README.md
+├── code-review.md
+├── git.md
+├── languages/
+│   ├── go.md
+│   └── typescript.md
+├── .claude-plugin/
+│   └── marketplace.json
+└── plugins/
+    └── acme-tools/
+```
+
+Every Markdown file is a rule except the ones written for people browsing the repository:
+`README.md`, `CHANGELOG.md`, `LICENSE.md`, `CONTRIBUTING.md`, `SECURITY.md`, `AGENTS.md` and
+`CLAUDE.md` at the top level. cctx tells Claude Code to skip those, and everything under `plugins/`
+and `.github/`.
+
+The plugin part is optional. A repository can carry a Claude Code plugin, with hooks or skills,
+under `plugins/`, described by `.claude-plugin/marketplace.json`:
+
+```json title=".claude-plugin/marketplace.json"
+{
+  "name": "acme-rules",
+  "owner": { "name": "Acme" },
+  "plugins": [
+    { "name": "acme-tools", "source": "./plugins/acme-tools" }
+  ]
+}
+```
+
+cctx registers the checkout as a plugin marketplace named after `name` in the profile's settings,
+and switches on every plugin it lists.
+
+## Clone it into your profile
+
+Each person clones the repository into their own profile. For a new profile, `cctx new` does it in one
+step:
+
+```bash
+cctx new work --rules git@github.com:acme/claude-rules.git
+```
+
+```text title="Output"
+Created profile "work" in ~/.claude/profiles/work. Switch to it with: cctx work
+```
+
+For a profile you already have, use `cctx rules clone`. Without `--profile` it clones into the active
+profile:
+
+```bash
+cctx rules clone --profile acme git@github.com:acme/claude-rules.git
+```
+
+```text title="Output"
+Cloned git@github.com:acme/claude-rules.git into ~/.claude/profiles/acme/rules. New sessions on acme load it.
+```
+
+cctx clones with your own git, so it uses whatever access you already have to the repository. It
+won't clone over a `rules/` folder that has files in it.
+
+## Check the checkout
+
+`cctx rules` shows where a profile's rules come from and what state they're in:
+
+```bash
+cctx rules work
+```
+
+```text title="Output"
+work: ~/.claude/profiles/work/rules
+  remote   git@github.com:acme/claude-rules.git
+  branch   main, 0 behind and 0 ahead as of the last fetch
+  changes  none
+```
+
+It doesn't fetch, so "behind" counts what git already knows about. For a profile without rules it
+says how to add them:
+
+```bash
+cctx rules personal
+```
+
+```text title="Output"
+personal has no rules yet. Add a repository with: cctx rules clone --profile personal URL
+```
+
+## What cctx sets in the profile
+
+Cloning writes the exclusions and the plugin into the profile's `settings.json`, alongside the
+exclusions every new profile gets:
+
+```bash
+cat ~/.claude/profiles/work/settings.json
+```
+
+```text title="Output"
+{
+  "claudeMdExcludes": [
+    "/home/me/.claude/CLAUDE.md",
+    "/home/me/.claude/CLAUDE.local.md",
+    "/home/me/.claude/AGENTS.md",
+    "/home/me/.claude/rules/**",
+    "/home/me/.claude/profiles/work/rules/README.md",
+    "/home/me/.claude/profiles/work/rules/CHANGELOG.md",
+    "/home/me/.claude/profiles/work/rules/LICENSE.md",
+    "/home/me/.claude/profiles/work/rules/CONTRIBUTING.md",
+    "/home/me/.claude/profiles/work/rules/SECURITY.md",
+    "/home/me/.claude/profiles/work/rules/AGENTS.md",
+    "/home/me/.claude/profiles/work/rules/CLAUDE.md",
+    "/home/me/.claude/profiles/work/rules/plugins/**",
+    "/home/me/.claude/profiles/work/rules/.github/**"
+  ],
+  "enabledPlugins": {
+    "acme-tools@acme-rules": true
+  },
+  "extraKnownMarketplaces": {
+    "acme-rules": {
+      "source": {
+        "path": "/home/me/.claude/profiles/work/rules",
+        "source": "directory"
+      }
+    }
+  }
+}
+```
+
+cctx only adds to this file. Other settings in it are kept, and a plugin you've switched off stays
+off.
+
+## Get your team's changes
+
+When someone pushes a change, `cctx pull` brings the active profile's rules up to date:
+
+```bash
+cctx pull
+```
+
+```text title="Output"
+work: updated 5272e0b..265aacb
+```
+
+`--all` pulls every profile, and says which have no rules:
+
+```bash
+cctx pull --all
+```
+
+```text title="Output"
+acme: updated 5272e0b..265aacb
+personal: no rules folder
+work: already up to date
+```
+
+A pull only fast-forwards. cctx never merges, rebases or stashes, so if your checkout has commits or
+changes that stop a fast-forward, that profile is reported as failed, the others still update, and
+cctx exits with status 1. Sort the checkout out with git, then pull again.
+
+New sessions load the updated rules. A change to the plugin needs `/reload-plugins`, or a new
+session, before Claude Code uses it.
+
+## Change a rule
+
+The checkout is an ordinary git repository, so a change goes through git. Go to the profile's
+`rules/` folder:
+
+```bash
+cd ~/.claude/profiles/work/rules
+```
+
+Edit a rule, or add one. Here it's a new `testing.md`:
+
+```bash
+printf '# Testing\n\nEvery bug fix comes with the test that would have caught it.\n' > testing.md
+```
+
+`cctx rules` shows the change:
+
+```bash
+cctx rules
+```
+
+```text title="Output"
+work: ~/.claude/profiles/work/rules
+  remote   git@github.com:acme/claude-rules.git
+  branch   main, 0 behind and 0 ahead as of the last fetch
+  changes  1 uncommitted
+```
+
+Commit it:
+
+```bash
+git add testing.md
+```
+
+```bash
+git commit -m "Add a testing rule"
+```
+
+The commit is now ahead of the team's copy:
+
+```bash
+cctx rules
+```
+
+```text title="Output"
+work: ~/.claude/profiles/work/rules
+  remote   git@github.com:acme/claude-rules.git
+  branch   main, 0 behind and 1 ahead as of the last fetch
+  changes  none
+```
+
+Push it, or open a pull request if that's how your team works:
+
+```bash
+git push
+```
+
+Everyone else picks it up with `cctx pull`:
+
+```bash
+cctx pull acme
+```
+
+```text title="Output"
+acme: updated 265aacb..305d078
+```
+
+## Keep the repository private
+
+Rules tend to describe your own systems: repository names, hosts, internal tools and the way your
+team works. Keep the rules repository private, and give access to the people who should have it.
+cctx never needs more than the git access each person already has.
+
+## Next steps
+
+<NextSteps
+  links={[
+    { title: "How it works", href: "/cctx/how-it-works/", description: "The rules folder, claudeMdExcludes and the default folder's exclusions." },
+    { title: "Moving an existing setup", href: "/cctx/guides/moving-an-existing-setup/", description: "Bring the history already in ~/.claude into your profiles." },
+    { title: "CLI reference", href: "/cctx/reference/cli/", description: "cctx rules, rules clone and pull, with every flag." },
+  ]}
+/>

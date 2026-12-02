@@ -9,6 +9,7 @@ GOLANGCI_LINT_VERSION ?= $(shell tr -d '[:space:]' < .golangci-lint-version 2>/d
 GOVULNCHECK_VERSION ?= v1.10.0
 ACTIONLINT_VERSION ?= v1.7.12
 SHELLCHECK_IMAGE ?= koalaman/shellcheck:v0.11.0@sha256:61862eba1fcf09a484ebcc6feea46f1782532571a34ed51fedf90dd25f925a8d
+WEBSITE_DIR ?= website
 SHELL_SCRIPTS := scripts/toolchain/install-golangci-lint.sh scripts/toolchain/refresh-go-toolchain.sh scripts/ci/affected-jobs.sh scripts/ci/plan-jobs.sh scripts/dependabot/merge-when-green.sh scripts/dependabot/merge-when-green_test.sh scripts/release/automated-only.sh scripts/release/changelog.sh scripts/release/check-changelog.sh scripts/release/check-changelog_test.sh scripts/release/check-formula.sh scripts/release/commit-changelog.sh scripts/release/next-release.sh scripts/release/next-release_test.sh scripts/release/release-notes.sh scripts/release/render-formula.sh scripts/release/wait-for-runs.sh scripts/release/wait-for-runs_test.sh scripts/release/wait-for-tag-workflow-runs.sh
 FORMULA_PLATFORMS := darwin-arm64 darwin-amd64 linux-arm64 linux-armv7 linux-amd64
 LDFLAGS ?= -s -w \
@@ -16,7 +17,7 @@ LDFLAGS ?= -s -w \
 	-X $(PKG)/internal/buildinfo.Commit=$(COMMIT) \
 	-X $(PKG)/internal/buildinfo.BuildDate=$(BUILD_DATE)
 
-.PHONY: all check fmt fmt-check lint-install lint lint-fix vet test vuln build build-cross install actionlint shellcheck dependabot-merge-test changelog-check-test release-scripts-test formula-check refresh-go-toolchain clean
+.PHONY: all check fmt fmt-check lint-install lint lint-fix vet test vuln build build-cross install actionlint shellcheck dependabot-merge-test changelog-check-test release-scripts-test formula-check refresh-go-toolchain website-install website-dev website-build website-check website-test readme-hero clean
 
 all: check build
 
@@ -107,6 +108,30 @@ formula-check:
 ## refresh-go-toolchain: moves the Go toolchain and the tooling pins to their latest releases
 refresh-go-toolchain:
 	bash scripts/toolchain/refresh-go-toolchain.sh
+
+website-install:
+	npm --prefix $(WEBSITE_DIR) ci
+
+website-dev:
+	@test -d $(WEBSITE_DIR)/node_modules || (printf 'missing website dependencies; run `make website-install`\n' >&2 && exit 1)
+	npm --prefix $(WEBSITE_DIR) run dev
+
+website-build:
+	@test -d $(WEBSITE_DIR)/node_modules || (printf 'missing website dependencies; run `make website-install`\n' >&2 && exit 1)
+	npm --prefix $(WEBSITE_DIR) run build
+
+## website-check: run after website-build; it reads website/dist
+website-check:
+	@test -d $(WEBSITE_DIR)/node_modules || (printf 'missing website dependencies; run `make website-install`\n' >&2 && exit 1)
+	npm --prefix $(WEBSITE_DIR) run check
+
+## website-test: the site in headless Chrome, which it installs first
+website-test:
+	@test -d $(WEBSITE_DIR)/node_modules || (printf 'missing website dependencies; run `make website-install`\n' >&2 && exit 1)
+	npm --prefix $(WEBSITE_DIR) run test
+
+readme-hero:
+	uv run scripts/readme/build_readme_hero.py
 
 clean:
 	rm -rf dist bin

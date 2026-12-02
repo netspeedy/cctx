@@ -3,3 +3,8 @@ bin/
 .cache/
 coverage.out
 *.test
+website/node_modules/
+website/dist/
+website/.astro/
+website/.test/
+website/.captures/

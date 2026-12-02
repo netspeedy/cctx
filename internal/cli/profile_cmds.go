@@ -32,9 +32,31 @@ func parse(fs *pflag.FlagSet, args []string) error {
 	return nil
 }
 
-func (a *app) newProfile(args []string) error {
+func newProfileFlags(rulesURL *string) *pflag.FlagSet {
 	fs := newFlagSet("new")
-	rulesURL := fs.String("rules", "", "git URL of the profile's rules repository")
+	fs.StringVar(rulesURL, "rules", "", "git URL of the profile's rules repository")
+	return fs
+}
+
+func rulesFlags() *pflag.FlagSet {
+	return newFlagSet("rules")
+}
+
+func rulesCloneFlags(profile *string) *pflag.FlagSet {
+	fs := newFlagSet("rules clone")
+	fs.StringVar(profile, "profile", "", "profile to clone into (default: the active one)")
+	return fs
+}
+
+func pullFlags(all *bool) *pflag.FlagSet {
+	fs := newFlagSet("pull")
+	fs.BoolVar(all, "all", false, "pull every profile's rules")
+	return fs
+}
+
+func (a *app) newProfile(args []string) error {
+	var rulesURL string
+	fs := newProfileFlags(&rulesURL)
 	if err := parse(fs, args); err != nil {
 		return err
 	}
@@ -63,8 +85,8 @@ func (a *app) newProfile(args []string) error {
 	if err := doc.Save(filepath.Join(dir, "settings.json")); err != nil {
 		return err
 	}
-	if *rulesURL != "" {
-		if err := rules.Clone(dir, *rulesURL); err != nil {
+	if rulesURL != "" {
+		if err := rules.Clone(dir, rulesURL); err != nil {
 			return fmt.Errorf("created %s, but its rules didn't clone: %w", a.tilde(dir), err)
 		}
 	}
@@ -100,7 +122,7 @@ func (a *app) rules(args []string) error {
 	if len(args) > 0 && args[0] == "clone" {
 		return a.rulesClone(args[1:])
 	}
-	fs := newFlagSet("rules")
+	fs := rulesFlags()
 	if err := parse(fs, args); err != nil {
 		return err
 	}
@@ -148,15 +170,15 @@ func orNone(s string) string {
 }
 
 func (a *app) rulesClone(args []string) error {
-	fs := newFlagSet("rules clone")
-	profile := fs.String("profile", "", "profile to clone into (default: the active one)")
+	var profile string
+	fs := rulesCloneFlags(&profile)
 	if err := parse(fs, args); err != nil {
 		return err
 	}
 	if fs.NArg() != 1 {
 		return fmt.Errorf("rules clone takes one repository URL: %w", errUsage)
 	}
-	name, dir, err := a.profileArg(*profile)
+	name, dir, err := a.profileArg(profile)
 	if err != nil {
 		return err
 	}
@@ -168,16 +190,16 @@ func (a *app) rulesClone(args []string) error {
 }
 
 func (a *app) pull(args []string) error {
-	fs := newFlagSet("pull")
-	all := fs.Bool("all", false, "pull every profile's rules")
+	var all bool
+	fs := pullFlags(&all)
 	if err := parse(fs, args); err != nil {
 		return err
 	}
 	var names []string
 	switch {
-	case *all && fs.NArg() > 0:
+	case all && fs.NArg() > 0:
 		return fmt.Errorf("pull takes a profile name or --all, not both: %w", errUsage)
-	case *all:
+	case all:
 		list, err := profiles.List(a.env)
 		if err != nil {
 			return err

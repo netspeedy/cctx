@@ -37,6 +37,7 @@ jobs:
       go: ${{ steps.plan.outputs.go }}
       workflows: ${{ steps.plan.outputs.workflows }}
       changelog: ${{ steps.plan.outputs.changelog }}
+      website: ${{ steps.plan.outputs.website }}
 
     steps:
       - name: Check out the repository
@@ -152,9 +153,38 @@ jobs:
         if: github.event_name == 'pull_request' || github.event_name == 'push'
         run: bash scripts/release/check-changelog.sh placement HEAD^1 HEAD
 
+  website:
+    name: Website
+    needs: changes
+    if: needs.changes.outputs.website == 'true'
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+          check-latest: true
+          cache: npm
+          cache-dependency-path: website/package-lock.json
+
+      - name: Install the site's dependencies
+        run: make website-install
+
+      - name: Build the site
+        run: make website-build
+
+      - name: Check the built site
+        run: make website-check
+
   checks:
     name: All checks
-    needs: [changes, go, workflows, changelog]
+    needs: [changes, go, workflows, changelog, website]
     if: always()
     runs-on: ubuntu-latest
     permissions:

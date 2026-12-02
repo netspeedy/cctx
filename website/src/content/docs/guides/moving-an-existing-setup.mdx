@@ -1,0 +1,318 @@
+---
+title: Moving an existing setup
+description: Copy the session history, memory, files and settings already in ~/.claude into your profiles with cctx migrate, check them, then remove the originals.
+---
+
+import NextSteps from "../../../components/NextSteps.astro";
+
+If you've used Claude Code for a while, `~/.claude` holds the history and memory of every kind of
+work you do. `cctx migrate` copies the right parts into each profile. It copies first and changes
+nothing in the source, and it only deletes an original when you ask it to and the copy is identical.
+
+## What's there now
+
+Claude Code keeps each folder's session history and memory under `~/.claude/projects`, in a folder
+named after the path you worked in, with every character that isn't a letter or digit turned into a
+dash. Here there are three repositories under `~/code/acme` and a blog:
+
+```bash
+ls -C ~/.claude/projects
+```
+
+```text title="Output"
+-home-me-code-acme-api     -home-me-code-acme-web
+-home-me-code-acme-legacy  -home-me-code-blog
+```
+
+The acme work belongs in a `work` profile and the blog in `personal`.
+
+## 1. Create a profile per context
+
+```bash
+cctx new work --rules git@github.com:acme/claude-rules.git
+```
+
+```text title="Output"
+Created profile "work" in ~/.claude/profiles/work. Switch to it with: cctx work
+```
+
+```bash
+cctx new personal
+```
+
+```text title="Output"
+Created profile "personal" in ~/.claude/profiles/personal. Switch to it with: cctx personal
+```
+
+## 2. See what would move
+
+`--project` picks every session started in a folder or under it. Start with a dry run, which changes
+nothing:
+
+```bash
+cctx migrate work --project ~/code/acme --dry-run
+```
+
+```text title="Output"
+projects/-home-me-code-acme-api (~/code/acme/api, by recorded folder)
+    3 copy
+file-history/3f6e2a1c-8b4d-4e5f-9a7b-1c2d3e4f5a6b
+    2 copy
+projects/-home-me-code-acme-legacy (~/code/acme/legacy, by recorded folder)
+    1 copy
+projects/-home-me-code-acme-web (~/code/acme/web, by recorded folder)
+    1 open session, left alone
+file-history/c2d3e4f5-a6b7-4c8d-9e0f-a1b2c3d4e5f6
+    1 open session, left alone
+
+Dry run, nothing changed. Files: 6 copy, 2 open session, left alone.
+```
+
+Each `projects/` entry is one folder's history and memory, with the folder it belongs to in brackets.
+"By recorded folder" means cctx read the folder from the session transcripts, which is the reliable
+way; for a history folder with no transcripts it matches the folder's name against real folders under
+`--project` instead. Each `file-history/` entry holds the file snapshots Claude Code kept for one of
+those sessions.
+
+The session in `~/code/acme/web` is still open in another terminal, so cctx leaves its files alone.
+[Open sessions](#open-sessions) below covers what to do about it.
+
+## 3. Copy
+
+Run the same command without `--dry-run`:
+
+```bash
+cctx migrate work --project ~/code/acme
+```
+
+```text title="Output"
+projects/-home-me-code-acme-api (~/code/acme/api, by recorded folder)
+    3 copy
+file-history/3f6e2a1c-8b4d-4e5f-9a7b-1c2d3e4f5a6b
+    2 copy
+projects/-home-me-code-acme-legacy (~/code/acme/legacy, by recorded folder)
+    1 copy
+projects/-home-me-code-acme-web (~/code/acme/web, by recorded folder)
+    1 open session, left alone
+file-history/c2d3e4f5-a6b7-4c8d-9e0f-a1b2c3d4e5f6
+    1 open session, left alone
+
+Files: 6 copy, 2 open session, left alone.
+```
+
+Nothing in `~/.claude` changed. A file that's already in the profile is never overwritten, so running
+the command again is safe: identical copies show as `already copied`, and a file that differs from
+its copy is left alone and listed.
+
+## 4. Sign in and check
+
+Switch this terminal to the profile:
+
+```bash
+cctx work
+```
+
+```text title="Output"
+Switched to profile "work".
+```
+
+Start `claude` in one of the folders you moved, such as `~/code/acme/api`, and sign in with `/login`.
+Then check the history came across: `claude --resume` in that folder lists the sessions you had there,
+and `/memory` in a session shows the profile's rules.
+
+## 5. Make it the default
+
+If most of your terminals should start on the new profile, set `CCTX_DEFAULT` before the `eval` line
+in `~/.zshrc` or `~/.bashrc`:
+
+```bash
+export CCTX_DEFAULT=work
+eval "$(cctx init)"
+```
+
+## 6. Remove the originals
+
+Once the profile works, the same command with `--prune` deletes the originals. Preview it first:
+
+```bash
+cctx migrate work --project ~/code/acme --prune --dry-run
+```
+
+```text title="Output"
+projects/-home-me-code-acme-api (~/code/acme/api, by recorded folder)
+    3 delete
+file-history/3f6e2a1c-8b4d-4e5f-9a7b-1c2d3e4f5a6b
+    2 delete
+projects/-home-me-code-acme-legacy (~/code/acme/legacy, by recorded folder)
+    1 delete
+projects/-home-me-code-acme-web (~/code/acme/web, by recorded folder)
+    1 open session, left alone
+file-history/c2d3e4f5-a6b7-4c8d-9e0f-a1b2c3d4e5f6
+    1 open session, left alone
+
+Dry run, nothing changed. Files: 6 delete, 2 open session, left alone.
+```
+
+```bash
+cctx migrate work --project ~/code/acme --prune
+```
+
+```text title="Output"
+projects/-home-me-code-acme-api (~/code/acme/api, by recorded folder)
+    3 delete
+file-history/3f6e2a1c-8b4d-4e5f-9a7b-1c2d3e4f5a6b
+    2 delete
+projects/-home-me-code-acme-legacy (~/code/acme/legacy, by recorded folder)
+    1 delete
+projects/-home-me-code-acme-web (~/code/acme/web, by recorded folder)
+    1 open session, left alone
+file-history/c2d3e4f5-a6b7-4c8d-9e0f-a1b2c3d4e5f6
+    1 open session, left alone
+
+Files: 6 delete, 2 open session, left alone.
+```
+
+`--prune` deletes a file only when its copy in the profile is byte for byte the same, and removes the
+folders that leaves empty. A file that was never copied, or whose copy differs, stays and is listed
+as `not copied yet, left alone` or `copy differs, left alone`. This is the only time cctx deletes
+anything of yours.
+
+## Open sessions
+
+cctx never copies or deletes the files of a session that's still running. Claude Code records each
+running session in the Claude folder's `sessions/` folder, and cctx checks whether its process is
+still alive. Once you've closed the session in `~/code/acme/web`, run the copy again, and it picks up
+what it skipped:
+
+```bash
+cctx migrate work --project ~/code/acme
+```
+
+```text title="Output"
+projects/-home-me-code-acme-web (~/code/acme/web, by recorded folder)
+    1 copy
+file-history/c2d3e4f5-a6b7-4c8d-9e0f-a1b2c3d4e5f6
+    1 copy
+
+Files: 2 copy.
+```
+
+Then prune again once you've checked it:
+
+```bash
+cctx migrate work --project ~/code/acme --prune
+```
+
+```text title="Output"
+projects/-home-me-code-acme-web (~/code/acme/web, by recorded folder)
+    1 delete
+file-history/c2d3e4f5-a6b7-4c8d-9e0f-a1b2c3d4e5f6
+    1 delete
+
+Files: 2 delete.
+```
+
+## Leaving a folder out
+
+`--exclude` leaves out the sessions started in a folder under `--project`. To keep the legacy
+repository's history in `~/.claude`:
+
+```bash
+cctx migrate work --project ~/code/acme --exclude ~/code/acme/legacy --dry-run
+```
+
+```text title="Output"
+projects/-home-me-code-acme-api (~/code/acme/api, by recorded folder)
+    3 copy
+file-history/3f6e2a1c-8b4d-4e5f-9a7b-1c2d3e4f5a6b
+    2 copy
+projects/-home-me-code-acme-web (~/code/acme/web, by recorded folder)
+    1 open session, left alone
+file-history/c2d3e4f5-a6b7-4c8d-9e0f-a1b2c3d4e5f6
+    1 open session, left alone
+
+Dry run, nothing changed. Files: 5 copy, 2 open session, left alone.
+```
+
+Both `--project` and `--exclude` can be given more than once.
+
+## Files, folders and settings
+
+`--path` copies a file or folder as it is, relative to the Claude folder, such as your own agents or
+commands. `--settings` merges the source's `settings.json` into the profile's. Here the blog's
+history, the `agents` folder and the settings go to `personal`:
+
+```bash
+cctx migrate personal --project ~/code/blog --path agents --settings --dry-run
+```
+
+```text title="Output"
+projects/-home-me-code-blog (~/code/blog, by recorded folder)
+    1 copy
+agents
+    1 copy
+settings.json
+    merged: model, permissions
+
+Dry run, nothing changed. Files: 2 copy.
+```
+
+After the same command without `--dry-run`, the profile's settings hold both its own keys and the
+merged ones:
+
+```bash
+cat ~/.claude/profiles/personal/settings.json
+```
+
+```text title="Output"
+{
+  "claudeMdExcludes": [
+    "/home/me/.claude/CLAUDE.md",
+    "/home/me/.claude/CLAUDE.local.md",
+    "/home/me/.claude/AGENTS.md",
+    "/home/me/.claude/rules/**"
+  ],
+  "model": "opus",
+  "permissions": {
+    "allow": [
+      "Bash(make test)"
+    ]
+  }
+}
+```
+
+The merge only adds. Objects merge key by key, lists gain the items they're missing, and when both
+sides set the same value differently the profile's wins. If the profile's rules carry a plugin,
+`hooks` is left out, because that's where the profile's hooks come from. With `--prune`, `--settings`
+does nothing, so the source's `settings.json` stays where it is.
+
+## From another profile
+
+`--from` copies from a profile instead of `~/.claude`. To give `work` the reviewer agent that's now
+in `personal`:
+
+```bash
+cctx migrate work --from personal --path agents/reviewer.md
+```
+
+```text title="Output"
+agents/reviewer.md
+    1 copy
+
+Files: 1 copy.
+```
+
+## What isn't migrated
+
+Prompt history (the list the up arrow walks through), `tasks/` and the folders you've told Claude
+Code to trust stay behind. In a profile, Claude Code asks once about each folder again.
+
+## Next steps
+
+<NextSteps
+  links={[
+    { title: "Sharing rules with a team", href: "/cctx/guides/sharing-rules/", description: "Keep a team's rules in a private repository and pull changes." },
+    { title: "How it works", href: "/cctx/how-it-works/", description: "What a switch changes, and where each profile's login lives." },
+    { title: "CLI reference", href: "/cctx/reference/cli/", description: "Every migrate flag, and every other command." },
+  ]}
+/>

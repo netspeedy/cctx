@@ -34,6 +34,7 @@ job_names() {
   go) echo Go ;;
   workflows) echo Workflows ;;
   changelog) echo Changelog ;;
+  website) echo Website ;;
   esac
 }
 

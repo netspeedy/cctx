@@ -27,6 +27,16 @@ make build          # dist/cctx
 make install        # the binary, into GOBIN or ~/go/bin
 ```
 
+The documentation site in `website/` has its own targets, which need Node and run `npm` there. `make website-check` reads the build, so run it after `make website-build`.
+
+```bash
+make website-install   # the site's npm dependencies, from package-lock.json
+make website-dev       # a local server with live reload
+make website-build     # website/dist
+make website-check     # every page, search, icons, share card and internal links
+make website-test      # the site in headless Chrome
+```
+
 ## Rules that must not regress
 
 - cctx never deletes a user's files, except `migrate --prune`. That deletes only a file whose copy in the target is byte-identical, and never one that belongs to an open session.
@@ -53,6 +63,7 @@ Test where a mistake would be silent, costly or likely to come back: path handli
 - Documentation is written for the people using cctx. It describes the tool as it is: never what's being built, what's coming next, or how the work was done.
 - UK English and sentence-case headings.
 - Update the README in the same change as the behaviour it describes.
+- A change to the CLI's flags updates `website/src/content/docs/reference/cli.mdx` in the same change. Each command's flags are listed there in an export named after it, and `TestCLIReferenceCoversEveryFlag` in `internal/cli` fails when a flag is missing from the page or the page lists one the command doesn't take. A new subcommand with flags gets its FlagSet from a named constructor, and that constructor goes in the test's list.
 
 ## Git and pull requests
 
