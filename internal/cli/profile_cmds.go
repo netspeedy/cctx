@@ -24,6 +24,9 @@ func newFlagSet(name string) *pflag.FlagSet {
 
 func parse(fs *pflag.FlagSet, args []string) error {
 	if err := fs.Parse(args); err != nil {
+		if errors.Is(err, pflag.ErrHelp) {
+			return errHelp
+		}
 		return fmt.Errorf("%s: %w: %w", fs.Name(), err, errUsage)
 	}
 	return nil

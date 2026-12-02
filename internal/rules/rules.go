@@ -210,12 +210,14 @@ func git(dir string, args ...string) (string, error) {
 	return strings.TrimSpace(out.String()), err
 }
 
+// firstLine picks git's error out of its output, skipping the "hint:" lines
+// git prints before it.
 func firstLine(s string) string {
-	if i := strings.IndexByte(s, '\n'); i >= 0 {
-		return s[:i]
+	for _, line := range strings.Split(s, "\n") {
+		line = strings.TrimSpace(line)
+		if line != "" && !strings.HasPrefix(line, "hint:") {
+			return line
+		}
 	}
-	if s == "" {
-		return "git pull failed"
-	}
-	return s
+	return "git pull failed"
 }

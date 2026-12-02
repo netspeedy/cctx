@@ -50,11 +50,22 @@ func MainWithEnv(args []string, env map[string]string, stdout, stderr io.Writer)
 	return a.run(args)
 }
 
-// errUsage marks an error that should be followed by a pointer to the help.
-var errUsage = errors.New("usage")
+var (
+	// errUsage marks an error that should be followed by a pointer to the help.
+	errUsage = errors.New("usage")
+	// errHelp means a subcommand was given -h or --help.
+	errHelp = errors.New("help requested")
+)
 
 func (a *app) run(args []string) int {
-	if err := a.dispatch(args); err != nil {
+	err := a.dispatch(args)
+	if errors.Is(err, errHelp) {
+		if a.usage() != nil {
+			return 1
+		}
+		return 0
+	}
+	if err != nil {
 		msg := err.Error()
 		if errors.Is(err, errUsage) {
 			msg = strings.TrimSuffix(msg, ": "+errUsage.Error())

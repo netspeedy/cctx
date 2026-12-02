@@ -73,6 +73,7 @@ A terminal opened from another one, such as a subshell or a new tmux pane, keeps
 The integration also defines `cctx_ps1` for your prompt. It prints `(claude:NAME)` when the terminal is on a profile other than `CCTX_DEFAULT`, `(claude:none)` after `cctx -u` when a default is set, and nothing otherwise. For example, in zsh:
 
 ```bash
+setopt prompt_subst
 PROMPT='$(cctx_ps1)'"${PROMPT}"
 ```
 
