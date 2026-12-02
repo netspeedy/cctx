@@ -1,0 +1,107 @@
+name: Promote Release Candidate
+
+on:
+  workflow_dispatch:
+    inputs:
+      prerelease_tag:
+        description: Release candidate tag to promote, for example v1.2.3-rc.2
+        required: true
+        type: string
+
+concurrency:
+  group: promote-release
+  cancel-in-progress: false
+
+permissions:
+  actions: read
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  promote:
+    name: Promote the candidate to stable
+    runs-on: ubuntu-latest
+    env:
+      PRERELEASE_TAG: ${{ inputs.prerelease_tag }}
+
+    steps:
+      - name: Check the release automation token
+        env:
+          RELEASE_AUTOMATION_TOKEN: ${{ secrets.RELEASE_AUTOMATION_TOKEN }}
+        run: |
+          if [[ -z "${RELEASE_AUTOMATION_TOKEN}" ]]; then
+            echo "::error::RELEASE_AUTOMATION_TOKEN is required to push the stable tag that starts the release workflows"
+            exit 1
+          fi
+          if [[ ! "${PRERELEASE_TAG}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+-rc\.[0-9]+$ ]]; then
+            echo "::error::Expected a release candidate tag like v1.2.3-rc.2, got: ${PRERELEASE_TAG}"
+            exit 1
+          fi
+
+      - name: Check out the candidate
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.prerelease_tag }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Check the candidate can be promoted
+        id: promote
+        run: |
+          stable_tag="${PRERELEASE_TAG%-rc.*}"
+          if git show-ref --verify --quiet "refs/tags/${stable_tag}"; then
+            echo "::error::${stable_tag} already exists"
+            exit 1
+          fi
+          release_sha="$(git rev-parse "${PRERELEASE_TAG}^{commit}")"
+          if ! git merge-base --is-ancestor "${release_sha}" origin/main; then
+            echo "::error::${PRERELEASE_TAG} isn't on main"
+            exit 1
+          fi
+          {
+            echo "stable_tag=${stable_tag}"
+            echo "release_sha=${release_sha}"
+          } >> "${GITHUB_OUTPUT}"
+
+      - name: Check the changelog has the release's entries
+        env:
+          RELEASE_SHA: ${{ steps.promote.outputs.release_sha }}
+        run: |
+          previous_tag="$(git describe --tags --abbrev=0 --match 'v[0-9]*.[0-9]*.[0-9]*' --exclude '*-rc.*' "${RELEASE_SHA}" 2>/dev/null || true)"
+          bash scripts/release/check-changelog.sh entries "${previous_tag}" "${RELEASE_SHA}"
+
+      - name: Create and push the stable tag
+        env:
+          RELEASE_AUTOMATION_TOKEN: ${{ secrets.RELEASE_AUTOMATION_TOKEN }}
+          STABLE_TAG: ${{ steps.promote.outputs.stable_tag }}
+          RELEASE_SHA: ${{ steps.promote.outputs.release_sha }}
+        run: |
+          git -c user.name=netspeedybot -c user.email=45371234+netspeedybot@users.noreply.github.com \
+            tag -a "${STABLE_TAG}" "${RELEASE_SHA}" -m "Promote ${PRERELEASE_TAG} to ${STABLE_TAG}"
+          git push "https://x-access-token:${RELEASE_AUTOMATION_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" \
+            "refs/tags/${STABLE_TAG}"
+
+      - name: Record the release in the changelog on main
+        env:
+          RELEASE_AUTOMATION_TOKEN: ${{ secrets.RELEASE_AUTOMATION_TOKEN }}
+          STABLE_TAG: ${{ steps.promote.outputs.stable_tag }}
+          RELEASE_SHA: ${{ steps.promote.outputs.release_sha }}
+        run: bash scripts/release/commit-changelog.sh "${STABLE_TAG}" "${RELEASE_SHA}"
+
+      - name: Wait for the stable release and its Homebrew formula
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          STABLE_TAG: ${{ steps.promote.outputs.stable_tag }}
+          RELEASE_SHA: ${{ steps.promote.outputs.release_sha }}
+        run: |
+          bash scripts/release/wait-for-tag-workflow-runs.sh "${STABLE_TAG}" "${RELEASE_SHA}" \
+            release-assets.yml publish-homebrew-formula.yml
+
+      - name: Write the summary
+        env:
+          STABLE_TAG: ${{ steps.promote.outputs.stable_tag }}
+        run: printf "Promoted \`%s\` to \`%s\`.\n" "${PRERELEASE_TAG}" "${STABLE_TAG}" >> "${GITHUB_STEP_SUMMARY}"

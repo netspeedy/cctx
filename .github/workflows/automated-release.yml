@@ -1,0 +1,240 @@
+name: Automated Release Candidate
+
+on:
+  workflow_run:
+    workflows:
+      - Build and Validate
+    types:
+      - completed
+  workflow_dispatch:
+
+concurrency:
+  group: automated-release
+  cancel-in-progress: false
+
+permissions:
+  actions: read
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  tag:
+    name: Create the release candidate tag
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.head_branch == 'main')
+    runs-on: ubuntu-latest
+    env:
+      RELEASE_SHA: ${{ github.event_name == 'workflow_dispatch' && github.sha || github.event.workflow_run.head_sha }}
+
+    steps:
+      # A tag pushed with GITHUB_TOKEN starts no workflows, so tags need this token.
+      - name: Check the release automation token
+        id: automation
+        env:
+          RELEASE_AUTOMATION_TOKEN: ${{ secrets.RELEASE_AUTOMATION_TOKEN }}
+        run: |
+          if [[ -n "${RELEASE_AUTOMATION_TOKEN}" ]]; then
+            echo "enabled=true" >> "${GITHUB_OUTPUT}"
+            exit 0
+          fi
+          echo "enabled=false" >> "${GITHUB_OUTPUT}"
+          if [[ "${GITHUB_EVENT_NAME}" == workflow_dispatch ]]; then
+            echo "::error::RELEASE_AUTOMATION_TOKEN is required to push release tags that start the release workflows"
+            exit 1
+          fi
+          {
+            echo "Automated release tagging skipped."
+            echo
+            echo "Add a \`RELEASE_AUTOMATION_TOKEN\` secret with contents and workflows write access to create candidate and stable tags."
+          } >> "${GITHUB_STEP_SUMMARY}"
+
+      - name: Check out the commit main passed at
+        if: steps.automation.outputs.enabled == 'true'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ env.RELEASE_SHA }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Check it's on main
+        if: steps.automation.outputs.enabled == 'true'
+        run: |
+          if ! git merge-base --is-ancestor "${RELEASE_SHA}" origin/main; then
+            echo "::error::${RELEASE_SHA} isn't on main"
+            exit 1
+          fi
+
+      # A promotion may be about to tag the version this run would make a candidate of.
+      - name: Wait for promotions in progress
+        if: steps.automation.outputs.enabled == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          bash scripts/release/wait-for-runs.sh any promote-release.yml
+          git fetch --quiet --force --tags "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+
+      - name: Skip if it already has a release tag
+        id: existing
+        if: steps.automation.outputs.enabled == 'true'
+        run: |
+          existing_tag="$(git tag --points-at "${RELEASE_SHA}" --list 'v*' | head -n1 || true)"
+          if [[ -n "${existing_tag}" ]]; then
+            echo "release_required=false" >> "${GITHUB_OUTPUT}"
+            echo "existing_tag=${existing_tag}" >> "${GITHUB_OUTPUT}"
+          else
+            echo "release_required=true" >> "${GITHUB_OUTPUT}"
+          fi
+
+      - name: Work out the next release
+        id: release
+        if: steps.existing.outputs.release_required == 'true'
+        run: bash scripts/release/next-release.sh >> "${GITHUB_OUTPUT}"
+
+      - name: Work out the next candidate
+        id: candidate
+        if: steps.release.outputs.candidate_required == 'true'
+        env:
+          STABLE_TAG: ${{ steps.release.outputs.next_tag }}
+        run: |
+          latest_candidate="$(git tag --list "${STABLE_TAG}-rc.*" --sort=-v:refname | head -n1 || true)"
+          rc_number=1
+          if [[ -n "${latest_candidate}" ]]; then
+            rc_number="$((${latest_candidate##*.} + 1))"
+          fi
+          echo "candidate_tag=${STABLE_TAG}-rc.${rc_number}" >> "${GITHUB_OUTPUT}"
+
+      # Bot-only releases go all the way to stable; one with a person's change stops at the candidate.
+      - name: Check whether the release is only automated updates
+        id: authors
+        if: steps.release.outputs.release_required == 'true'
+        env:
+          PREVIOUS_TAG: ${{ steps.release.outputs.previous_tag }}
+        run: bash scripts/release/automated-only.sh "${PREVIOUS_TAG}" "${RELEASE_SHA}" >> "${GITHUB_OUTPUT}"
+
+      - name: Check the changelog has the release's entries
+        if: steps.release.outputs.candidate_required == 'true'
+        env:
+          PREVIOUS_TAG: ${{ steps.release.outputs.previous_tag }}
+        run: bash scripts/release/check-changelog.sh entries "${PREVIOUS_TAG}" "${RELEASE_SHA}"
+
+      - name: Create and push the candidate tag
+        if: steps.release.outputs.candidate_required == 'true'
+        env:
+          RELEASE_AUTOMATION_TOKEN: ${{ secrets.RELEASE_AUTOMATION_TOKEN }}
+          CANDIDATE_TAG: ${{ steps.candidate.outputs.candidate_tag }}
+        run: |
+          git -c user.name=netspeedybot -c user.email=45371234+netspeedybot@users.noreply.github.com \
+            tag -a "${CANDIDATE_TAG}" "${RELEASE_SHA}" -m "Release candidate ${CANDIDATE_TAG}"
+          git push "https://x-access-token:${RELEASE_AUTOMATION_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" \
+            "refs/tags/${CANDIDATE_TAG}"
+
+      - name: Wait for Release Assets to publish the candidate
+        if: steps.release.outputs.candidate_required == 'true'
+        timeout-minutes: 180
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          CANDIDATE_TAG: ${{ steps.candidate.outputs.candidate_tag }}
+        run: bash scripts/release/wait-for-tag-workflow-runs.sh "${CANDIDATE_TAG}" "${RELEASE_SHA}" release-assets.yml
+
+      # The candidate this run published, or one that already held every release-bearing change.
+      - name: Choose the candidate to promote
+        id: promote
+        if: steps.release.outputs.release_required == 'true' && steps.authors.outputs.automated_only == 'true'
+        timeout-minutes: 180
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          NEW_CANDIDATE: ${{ steps.candidate.outputs.candidate_tag }}
+          LATEST_CANDIDATE: ${{ steps.release.outputs.latest_candidate }}
+          WAIT_FOR_RUN_TIMEOUT_SECONDS: "30"
+        run: |
+          candidate="${NEW_CANDIDATE:-${LATEST_CANDIDATE}}"
+          sha="$(git rev-parse "${candidate}^{commit}")"
+          echo "candidate=${candidate}" >> "${GITHUB_OUTPUT}"
+          if [[ -z "${NEW_CANDIDATE}" ]] &&
+            ! bash scripts/release/wait-for-tag-workflow-runs.sh "${candidate}" "${sha}" release-assets.yml; then
+            echo "ready=false" >> "${GITHUB_OUTPUT}"
+            exit 0
+          fi
+          {
+            echo "ready=true"
+            echo "stable_tag=${candidate%-rc.*}"
+            echo "sha=${sha}"
+          } >> "${GITHUB_OUTPUT}"
+
+      - name: Create and push the stable tag
+        if: steps.promote.outputs.ready == 'true'
+        env:
+          RELEASE_AUTOMATION_TOKEN: ${{ secrets.RELEASE_AUTOMATION_TOKEN }}
+          STABLE_TAG: ${{ steps.promote.outputs.stable_tag }}
+          PROMOTE_SHA: ${{ steps.promote.outputs.sha }}
+        run: |
+          git -c user.name=netspeedybot -c user.email=45371234+netspeedybot@users.noreply.github.com \
+            tag -a "${STABLE_TAG}" "${PROMOTE_SHA}" -m "Release ${STABLE_TAG}"
+          git push "https://x-access-token:${RELEASE_AUTOMATION_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" \
+            "refs/tags/${STABLE_TAG}"
+
+      # After the tag, so the run this commit starts finds the release done.
+      - name: Record the release in the changelog on main
+        if: steps.promote.outputs.ready == 'true'
+        env:
+          RELEASE_AUTOMATION_TOKEN: ${{ secrets.RELEASE_AUTOMATION_TOKEN }}
+          STABLE_TAG: ${{ steps.promote.outputs.stable_tag }}
+          PROMOTE_SHA: ${{ steps.promote.outputs.sha }}
+        run: bash scripts/release/commit-changelog.sh "${STABLE_TAG}" "${PROMOTE_SHA}"
+
+      - name: Wait for the stable release and its Homebrew formula
+        if: steps.promote.outputs.ready == 'true'
+        timeout-minutes: 180
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          STABLE_TAG: ${{ steps.promote.outputs.stable_tag }}
+          PROMOTE_SHA: ${{ steps.promote.outputs.sha }}
+        run: |
+          bash scripts/release/wait-for-tag-workflow-runs.sh "${STABLE_TAG}" "${PROMOTE_SHA}" \
+            release-assets.yml publish-homebrew-formula.yml
+
+      - name: Write the summary
+        if: steps.automation.outputs.enabled == 'true'
+        env:
+          EXISTING: ${{ steps.existing.outputs.release_required }}
+          EXISTING_TAG: ${{ steps.existing.outputs.existing_tag }}
+          REQUIRED: ${{ steps.release.outputs.release_required }}
+          PREVIOUS_TAG: ${{ steps.release.outputs.previous_tag }}
+          NEXT_TAG: ${{ steps.release.outputs.next_tag }}
+          BUMP: ${{ steps.release.outputs.bump }}
+          NEW_CANDIDATE: ${{ steps.candidate.outputs.candidate_tag }}
+          LATEST_CANDIDATE: ${{ steps.release.outputs.latest_candidate }}
+          AUTOMATED_ONLY: ${{ steps.authors.outputs.automated_only }}
+          HUMAN_COMMITS: ${{ steps.authors.outputs.human_commits }}
+          READY: ${{ steps.promote.outputs.ready }}
+          STABLE_TAG: ${{ steps.promote.outputs.stable_tag }}
+        run: |
+          {
+            if [[ "${EXISTING}" == false ]]; then
+              printf "\`%s\` already has the release tag \`%s\`.\n" "${RELEASE_SHA}" "${EXISTING_TAG}"
+              exit 0
+            elif [[ "${REQUIRED}" != true ]]; then
+              printf "Nothing since \`%s\` needs a release.\n" "${PREVIOUS_TAG:-the start}"
+              exit 0
+            elif [[ -n "${NEW_CANDIDATE}" ]]; then
+              printf "Published release candidate \`%s\` (a %s release after \`%s\`).\n" "${NEW_CANDIDATE}" "${BUMP}" "${PREVIOUS_TAG:-the start}"
+            else
+              printf "No new candidate: \`%s\` already holds every release-bearing change since \`%s\`.\n" "${LATEST_CANDIDATE}" "${PREVIOUS_TAG:-the start}"
+            fi
+            if [[ "${READY}" == true ]]; then
+              printf "Every release-bearing change is an automated update, so it was promoted to \`%s\`.\n" "${STABLE_TAG}"
+            elif [[ "${AUTOMATED_ONLY}" == true ]]; then
+              printf "Every release-bearing change is an automated update, but \`%s\`'s Release Assets run hasn't passed, so it wasn't promoted.\n" "${LATEST_CANDIDATE}"
+            else
+              printf "It has %s release-bearing change(s) that people merged, so promote it to \`%s\` with \`Promote Release Candidate\` when it's ready.\n" "${HUMAN_COMMITS}" "${NEXT_TAG}"
+            fi
+          } >> "${GITHUB_STEP_SUMMARY}"

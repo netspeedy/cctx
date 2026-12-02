@@ -33,6 +33,7 @@ job_names() {
   case "$1" in
   go) echo Go ;;
   workflows) echo Workflows ;;
+  changelog) echo Changelog ;;
   esac
 }
 
