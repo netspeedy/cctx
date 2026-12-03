@@ -26,7 +26,7 @@ cctx is a single binary for macOS and Linux:
 brew install netspeedy/tap/cctx
 ```
 
-> On recent Homebrew, new third-party taps require explicit trust. If installation is refused, run `brew trust netspeedy/tap` once, then install again.
+> Recent Homebrew won't install from a third-party tap until you trust it. If the install is refused, run `brew trust netspeedy/tap` once and try again.
 
 Or build it with Go:
 
@@ -172,9 +172,7 @@ make install        # into GOBIN, or ~/go/bin
 
 The tests include an end-to-end run of the shell integration under bash and zsh against the built binary. Shellcheck runs in a pinned container, so `make check` needs Docker.
 
-The banner at the top of this README is generated, never drawn. To change its copy, layout, timing or mark, edit `scripts/readme/build_readme_hero.py` and run `make readme-hero`. That rebuilds the banner and the GitHub social preview card, `assets/cctx-social-card.png`, which is uploaded by hand under the repository's settings. It needs `uv` and Chrome or Chromium, and the first run downloads the pinned fonts. `--check` fails the build if the banner no longer matches the CLI it describes.
-
-Issues and pull requests are welcome. [AGENTS.md](AGENTS.md) has the conventions for changes.
+Issues and pull requests are welcome.
 
 ## License
 

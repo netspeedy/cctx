@@ -64,6 +64,14 @@ Test where a mistake would be silent, costly or likely to come back: path handli
 - UK English and sentence-case headings.
 - Update the README in the same change as the behaviour it describes.
 - A change to the CLI's flags updates `website/src/content/docs/reference/cli.mdx` in the same change. Each command's flags are listed there in an export named after it, and `TestCLIReferenceCoversEveryFlag` in `internal/cli` fails when a flag is missing from the page or the page lists one the command doesn't take. A new subcommand with flags gets its FlagSet from a named constructor, and that constructor goes in the test's list.
+- The README and every public doc are for people using cctx or contributing to it. Owner steps never go in them: releasing and promoting, rebuilding the banner and cards, uploading the social preview, how CI and the Pages deploy run. They go here. Don't point README readers at this file.
+
+## Banner, cards and the docs site
+
+- The mark, the README banner, the GitHub social card (`assets/cctx-social-card.png`), the site's share card (`website/public/og-image.png` and `.svg`), the favicons, the Apple touch icon and `website/src/assets/mark.svg` all come from `scripts/readme/build_readme_hero.py`. Change the generator, never the files, and rebuild with `make readme-hero`. It needs `uv` and Chrome or Chromium, and the first run downloads the pinned fonts. The build reads the banner's commands, prompt segment, switch message and profile folder from the code and stops if they no longer match, so rerun it after changing any of those. `--check` prints the layout's clearances without writing anything.
+- GitHub has no API for social previews, so whenever `assets/cctx-social-card.png` changes the owner uploads it by hand under Settings → General → Social preview.
+- When a new release line starts, build the old line's docs from the last commit before it with `SITE_ARCHIVE=vX.Y make website-build`, check them with `SITE_ARCHIVE=vX.Y make website-check`, then pack the contents of `website/dist` as `cctx-docs-vX.Y.tar.gz` and attach it to that line's last release. Deploy Pages Site publishes every archive it finds under `/cctx/vX.Y/`.
+- Deploy Pages Site runs on every push to `main`, when a release is published and after each Release Assets run. It builds the latest line, unpacks the archived lines into it, runs `make website-check` over the result and deploys it. CI builds the site on the newest Node 26 release (`check-latest` in setup-node). Dependabot checks the site's npm dependencies daily and titles its pull requests `chore:`.
 
 ## Git and pull requests
 
