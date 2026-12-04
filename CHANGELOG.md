@@ -4,6 +4,10 @@ All notable changes to cctx are recorded here. The format follows [Keep a Change
 
 ## Unreleased
 
+### Fixed
+
+- The shell function from `cctx init` runs `mktemp` and `rm` past any aliases or functions of yours with those names. An alias defined before the `eval` line was built into the function, which could make switching fail or leave temporary files behind.
+
 ## [0.1.1] - 2026-12-04
 
 ### Added

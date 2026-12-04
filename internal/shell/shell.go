@@ -56,15 +56,16 @@ func Integration(shellName string) (string, error) {
 
 const common = `# cctx shell integration, loaded by: eval "$(cctx init)"
 
+# "command" keeps aliases and functions named mktemp or rm out of this.
 cctx() {
   local __cctx_eval __cctx_status
-  __cctx_eval="$(mktemp "${TMPDIR:-/tmp}/cctx.XXXXXX")" || return 1
+  __cctx_eval="$(command mktemp "${TMPDIR:-/tmp}/cctx.XXXXXX")" || return 1
   CCTX_EVAL_FILE="$__cctx_eval" command cctx "$@"
   __cctx_status=$?
   if [ -s "$__cctx_eval" ]; then
     . "$__cctx_eval"
   fi
-  rm -f "$__cctx_eval"
+  command rm -f "$__cctx_eval"
   return $__cctx_status
 }
 
