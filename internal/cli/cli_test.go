@@ -90,7 +90,11 @@ func TestShellIntegration(t *testing.T) {
 				t.Skipf("%s isn't installed", name)
 			}
 			sub := strings.Join(argv, " ")
+			// Aliases defined before the eval line get expanded into the shell
+			// function, so the integration must not depend on rm or mktemp.
 			script := `
+[ -n "${BASH_VERSION:-}" ] && shopt -s expand_aliases
+alias rm=false mktemp=false
 eval "$(cctx init ` + name + `)"
 cctx new work >/dev/null && cctx new personal >/dev/null
 export CCTX_DEFAULT=personal
@@ -99,6 +103,7 @@ cctx personal 2>/dev/null; cctx - 2>/dev/null; echo "2 $CCTX_PROFILE"
 cctx -u 2>/dev/null; echo "3 [${CLAUDE_CONFIG_DIR:-}]|${CCTX_PROFILE+set}|$(cctx_ps1)"
 ` + sub + ` 'eval "$(cctx init ` + name + `)"; echo "4 [${CLAUDE_CONFIG_DIR:-}]"'
 env -u CCTX_PROFILE -u CCTX_PREVIOUS ` + sub + ` 'eval "$(cctx init ` + name + `)"; echo "5 $CCTX_PROFILE|$(cctx_ps1)"'
+echo "6 $(find "$TMPDIR" -name 'cctx.*' | wc -l | tr -d ' ')"
 `
 			cmd := exec.Command(argv[0], append(argv[1:], script)...)
 			cmd.Env = []string{
@@ -116,6 +121,7 @@ env -u CCTX_PROFILE -u CCTX_PREVIOUS ` + sub + ` 'eval "$(cctx init ` + name + `
 				"3 []|set|(claude:none) ",
 				"4 []",
 				"5 personal|",
+				"6 0",
 			}, "\n") + "\n"
 			if string(out) != want {
 				t.Fatalf("got:\n%s\nwant:\n%s", out, want)
