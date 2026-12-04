@@ -48,12 +48,17 @@ const (
 	Delete     = "delete"
 	NotCopied  = "not copied yet, left alone"
 	CopyDiffer = "copy differs, left alone"
+	Broken     = "broken link, left alone"
+	Unmatched  = "links to a file this run doesn't copy, left alone"
 )
 
-// Item is one file.
+// Item is one file or symlink.
 type Item struct {
 	Rel    string
 	Action string
+	link   bool
+	// target is where the profile's copy of a link points.
+	target string
 }
 
 // Group is a project folder, a session's file history, or a --path.
@@ -117,14 +122,36 @@ func Run(opts Options) (Report, error) {
 		}
 		report.Groups = append(report.Groups, group)
 	}
+	moving := map[string]bool{}
 	for gi := range report.Groups {
 		for ii := range report.Groups[gi].Items {
 			item := &report.Groups[gi].Items[ii]
+			if item.link {
+				continue
+			}
 			action, err := decide(opts, item.Rel, open)
 			if err != nil {
 				return Report{}, err
 			}
 			item.Action = action
+			if action == Copy {
+				moving[item.Rel] = true
+			}
+		}
+	}
+	// Links are decided last, because a link into the Claude folder is only
+	// copied when the file it points at is in the profile or about to be.
+	for gi := range report.Groups {
+		for ii := range report.Groups[gi].Items {
+			item := &report.Groups[gi].Items[ii]
+			if !item.link {
+				continue
+			}
+			action, target, err := decideLink(opts, item.Rel, open, moving)
+			if err != nil {
+				return Report{}, err
+			}
+			item.Action, item.target = action, target
 		}
 	}
 	if opts.Settings && !opts.Prune {
@@ -161,16 +188,91 @@ func decide(opts Options, rel string, open map[string]bool) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	return compared(opts, same), nil
+}
+
+func compared(opts Options, same bool) string {
 	switch {
 	case opts.Prune && same:
-		return Delete, nil
+		return Delete
 	case opts.Prune:
-		return CopyDiffer, nil
+		return CopyDiffer
 	case same:
-		return Already, nil
+		return Already
 	default:
-		return Differs, nil
+		return Differs
 	}
+}
+
+// decideLink works out what happens to a symlink. Claude Code links a forked
+// session's subagent transcripts to the session it was forked from, so a link
+// into the source folder is copied pointing at the same file in the target.
+func decideLink(opts Options, rel string, open, moving map[string]bool) (string, string, error) {
+	if id := sessionOf(rel); id != "" && open[id] {
+		return Open, "", nil
+	}
+	src := filepath.Join(opts.Source, rel)
+	if _, err := os.Stat(src); errors.Is(err, os.ErrNotExist) {
+		return Broken, "", nil
+	} else if err != nil {
+		return "", "", err
+	}
+	target, err := os.Readlink(src)
+	if err != nil {
+		return "", "", err
+	}
+	target, ok := relink(opts, src, target, moving)
+	if !ok {
+		return Unmatched, "", nil
+	}
+	info, err := os.Lstat(filepath.Join(opts.Target, rel))
+	if errors.Is(err, os.ErrNotExist) {
+		if opts.Prune {
+			return NotCopied, target, nil
+		}
+		return Copy, target, nil
+	}
+	if err != nil {
+		return "", "", err
+	}
+	same := false
+	if info.Mode()&os.ModeSymlink != 0 {
+		current, err := os.Readlink(filepath.Join(opts.Target, rel))
+		if err != nil {
+			return "", "", err
+		}
+		same = current == target
+	}
+	return compared(opts, same), target, nil
+}
+
+// relink returns where the target's copy of a link should point, and false
+// when the link leads into the source folder but the file it points at isn't
+// in the target and isn't being copied.
+func relink(opts Options, src, target string, moving map[string]bool) (string, bool) {
+	abs := target
+	if !filepath.IsAbs(abs) {
+		abs = filepath.Join(filepath.Dir(src), target)
+	}
+	if fsutil.Within(abs, opts.Target) {
+		return target, true
+	}
+	for _, form := range fsutil.Forms(opts.Source) {
+		rel, err := filepath.Rel(form, abs)
+		if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+			continue
+		}
+		if !moving[rel] {
+			if _, err := os.Lstat(filepath.Join(opts.Target, rel)); err != nil {
+				return "", false
+			}
+		}
+		if !filepath.IsAbs(target) {
+			return target, true
+		}
+		return filepath.Join(opts.Target, rel), true
+	}
+	return target, true
 }
 
 func apply(opts Options, report Report) error {
@@ -179,7 +281,17 @@ func apply(opts Options, report Report) error {
 			src := filepath.Join(opts.Source, item.Rel)
 			switch item.Action {
 			case Copy:
-				if err := fsutil.CopyFile(src, filepath.Join(opts.Target, item.Rel)); err != nil {
+				dst := filepath.Join(opts.Target, item.Rel)
+				if item.link {
+					if err := os.MkdirAll(filepath.Dir(dst), 0o700); err != nil {
+						return err
+					}
+					if err := os.Symlink(item.target, dst); err != nil {
+						return fmt.Errorf("linking %s: %w", item.Rel, err)
+					}
+					continue
+				}
+				if err := fsutil.CopyFile(src, dst); err != nil {
 					return fmt.Errorf("copying %s: %w", item.Rel, err)
 				}
 			case Delete:
@@ -463,14 +575,15 @@ func filesUnder(base, rel string) ([]Item, []string, error) {
 		if err != nil {
 			return err
 		}
-		if d.IsDir() || !d.Type().IsRegular() {
+		link := d.Type()&os.ModeSymlink != 0
+		if d.IsDir() || (!link && !d.Type().IsRegular()) {
 			return nil
 		}
 		r, err := filepath.Rel(base, path)
 		if err != nil {
 			return err
 		}
-		items = append(items, Item{Rel: r})
+		items = append(items, Item{Rel: r, link: link})
 		if filepath.Dir(path) == root && strings.HasSuffix(d.Name(), ".jsonl") {
 			sessions = append(sessions, strings.TrimSuffix(d.Name(), ".jsonl"))
 		}

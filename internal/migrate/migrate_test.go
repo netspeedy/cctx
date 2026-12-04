@@ -217,6 +217,80 @@ func TestPruneDeletesOnlyVerifiedCopiesOfClosedSessions(t *testing.T) {
 	}
 }
 
+func actionFor(report Report, rel string) string {
+	for _, g := range report.Groups {
+		for _, item := range g.Items {
+			if item.Rel == rel {
+				return item.Action
+			}
+		}
+	}
+	return ""
+}
+
+func TestMigrateRelinksAForkedSessionAndLeavesBrokenLinks(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	api := Encode(filepath.Join(f.code, "acme", "api"))
+	legacy := Encode(filepath.Join(f.code, "acme", "legacy"))
+	// Claude Code writes a fork's links with the Claude folder's real path.
+	realSource, err := filepath.EvalSymlinks(f.source)
+	if err != nil {
+		t.Fatal(err)
+	}
+	write(t, filepath.Join(f.source, "projects", api, "s4.jsonl"), transcript(filepath.Join(f.code, "acme", "api"), "s4"))
+	links := map[string]string{
+		"a.jsonl":      filepath.Join(realSource, "projects", api, "s1", "subagents", "a.jsonl"),
+		"gone.jsonl":   filepath.Join(realSource, "projects", api, "s0", "subagents", "gone.jsonl"),
+		"legacy.jsonl": filepath.Join(realSource, "projects", legacy, "s2.jsonl"),
+	}
+	dir := filepath.Join(f.source, "projects", api, "s4", "subagents")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for name, target := range links {
+		if err := os.Symlink(target, filepath.Join(dir, name)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rel := func(name string) string { return filepath.Join("projects", api, "s4", "subagents", name) }
+
+	report, err := Run(f.opts())
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := os.Readlink(filepath.Join(f.target, rel("a.jsonl")))
+	if err != nil {
+		t.Fatalf("the fork's link wasn't copied: %v", err)
+	}
+	if want := filepath.Join(f.target, "projects", api, "s1", "subagents", "a.jsonl"); got != want {
+		t.Errorf("the copied link points at %s, want the profile's copy %s", got, want)
+	}
+	for name, action := range map[string]string{"gone.jsonl": Broken, "legacy.jsonl": Unmatched} {
+		if a := actionFor(report, rel(name)); a != action {
+			t.Errorf("%s: %q, want %q", name, a, action)
+		}
+		if _, err := os.Lstat(filepath.Join(f.target, rel(name))); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("%s was copied", name)
+		}
+	}
+
+	opts := f.opts()
+	opts.Prune = true
+	opts.Settings = false
+	if _, err := Run(opts); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(filepath.Join(f.source, rel("a.jsonl"))); !errors.Is(err, os.ErrNotExist) {
+		t.Error("the link whose copy matches wasn't pruned")
+	}
+	for _, name := range []string{"gone.jsonl", "legacy.jsonl"} {
+		if _, err := os.Lstat(filepath.Join(f.source, rel(name))); err != nil {
+			t.Errorf("%s was pruned without a copy: %v", name, err)
+		}
+	}
+}
+
 func TestRecordedFolderBeatsAnEncodingCollision(t *testing.T) {
 	t.Parallel()
 	home := t.TempDir()

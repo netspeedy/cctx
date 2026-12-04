@@ -104,6 +104,11 @@ Nothing in `~/.claude` changed. A file that's already in the profile is never ov
 the command again is safe: identical copies show as `already copied`, and a file that differs from
 its copy is left alone and listed.
 
+A session you forked keeps some of its subagent transcripts as links to the session it came from.
+Those links are copied pointing at the profile's copies. A link to a file that no longer exists stays
+behind as `broken link, left alone`, and a link to a file you aren't moving, such as one in a folder
+you excluded, stays behind as `links to a file this run doesn't copy, left alone`.
+
 ## 4. Sign in and check
 
 Switch this terminal to the profile:
@@ -172,8 +177,8 @@ file-history/c2d3e4f5-a6b7-4c8d-9e0f-a1b2c3d4e5f6
 Files: 6 delete, 2 open session, left alone.
 ```
 
-`--prune` deletes a file only when its copy in the profile is byte for byte the same, and removes the
-folders that leaves empty. A file that was never copied, or whose copy differs, stays and is listed
+`--prune` deletes a file only when its copy in the profile is byte for byte the same, and a link
+only when the profile has its matching link, and removes the folders that leaves empty. A file that was never copied, or whose copy differs, stays and is listed
 as `not copied yet, left alone` or `copy differs, left alone`. This is the only time cctx deletes
 anything of yours.
 

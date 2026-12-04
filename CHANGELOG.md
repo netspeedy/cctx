@@ -8,6 +8,10 @@ All notable changes to cctx are recorded here. The format follows [Keep a Change
 
 - A documentation site at https://netspeedy.github.io/cctx/, with guides to setting up, moving an existing `~/.claude` into profiles and sharing rules with a team, and a reference for every command and flag.
 
+### Fixed
+
+- `cctx migrate` copies the links Claude Code keeps for a forked session's subagent transcripts, pointing them at the profile's copies, where it used to skip them without saying. A link to a file that no longer exists, or to one the run doesn't move, is listed and left alone.
+
 ## [0.1.0] - 2026-12-02
 
 ### Added
