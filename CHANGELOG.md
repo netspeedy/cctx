@@ -4,6 +4,8 @@ All notable changes to cctx are recorded here. The format follows [Keep a Change
 
 ## Unreleased
 
+## [0.3.0] - 2026-12-05
+
 ### Changed
 
 - Switching prints a tick before its message, `✔ Switched to profile "work".`, and `cctx -u` does the same. In a terminal the tick is green and the profile's name is in its prompt colour; `NO_COLOR` leaves both plain.
