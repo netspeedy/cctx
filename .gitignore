@@ -8,3 +8,4 @@ website/dist/
 website/.astro/
 website/.test/
 website/.captures/
+__pycache__/
