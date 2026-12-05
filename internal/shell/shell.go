@@ -16,17 +16,24 @@ func Quote(value string) string {
 // Switch is the shell code that moves a terminal to a profile. An empty dir
 // means no profile: CLAUDE_CONFIG_DIR is unset and CCTX_PROFILE is exported
 // empty, which tells shells started from this one that "no profile" was
-// chosen on purpose.
-func Switch(name, dir, previous string) string {
+// chosen on purpose. sgr is the escape parameters for the profile's colour.
+func Switch(name, dir, previous, sgr string) string {
 	var b strings.Builder
 	if dir == "" {
-		b.WriteString("unset CLAUDE_CONFIG_DIR\n")
+		b.WriteString("unset CLAUDE_CONFIG_DIR CCTX_PROFILE_COLOR\n")
 	} else {
 		fmt.Fprintf(&b, "export CLAUDE_CONFIG_DIR=%s\n", Quote(dir))
+		b.WriteString(Recolor(sgr))
 	}
 	fmt.Fprintf(&b, "export CCTX_PREVIOUS=%s\n", Quote(previous))
 	fmt.Fprintf(&b, "export CCTX_PROFILE=%s\n", Quote(name))
 	return b.String()
+}
+
+// Recolor is the shell code that changes the colour of the profile a terminal
+// is on, without switching.
+func Recolor(sgr string) string {
+	return fmt.Sprintf("export CCTX_PROFILE_COLOR=%s\n", Quote(sgr))
 }
 
 // Detect picks the shell to write the integration for. parent is the name of
@@ -46,9 +53,9 @@ func Detect(parent, loginShell string) (string, error) {
 func Integration(shellName string) (string, error) {
 	switch shellName {
 	case "zsh":
-		return common + zshCompletion, nil
+		return common + zshPrompt + zshCompletion, nil
 	case "bash":
-		return common + bashCompletion, nil
+		return common + bashPrompt + bashCompletion, nil
 	default:
 		return "", fmt.Errorf("cctx supports zsh and bash, not %q", shellName)
 	}
@@ -69,15 +76,21 @@ cctx() {
   return $__cctx_status
 }
 
-cctx_ps1() {
+# Sets the caller's __cctx_name, and __cctx_sgr for a profile's colour, or
+# fails when the prompt shows nothing. CCTX_PROFILE only counts while
+# CLAUDE_CONFIG_DIR still points at that profile, not after it's changed by hand.
+__cctx_segment() {
   if [ -n "${CLAUDE_CONFIG_DIR:-}" ]; then
-    if [ -n "${CCTX_PROFILE:-}" ]; then
-      [ "${CCTX_PROFILE}" = "${CCTX_DEFAULT:-}" ] || printf '(claude:%s) ' "${CCTX_PROFILE}"
-    else
-      printf '(claude:%s) ' "${CLAUDE_CONFIG_DIR##*/}"
+    __cctx_name="${CLAUDE_CONFIG_DIR%/}"
+    __cctx_name="${__cctx_name##*/}"
+    if [ -n "${CCTX_PROFILE:-}" ] && [ "${__cctx_name}" = "${CCTX_PROFILE}" ]; then
+      [ "${CCTX_PROFILE}" != "${CCTX_DEFAULT:-}" ] || return 1
+      __cctx_sgr="${CCTX_PROFILE_COLOR:-}"
     fi
   elif [ -n "${CCTX_DEFAULT:-}" ]; then
-    printf '(claude:none) '
+    __cctx_name=none
+  else
+    return 1
   fi
 }
 
@@ -86,6 +99,34 @@ cctx_ps1() {
 if [ -z "${CCTX_PROFILE+set}" ] && [ -z "${CLAUDE_CONFIG_DIR:-}" ] && [ -n "${CCTX_DEFAULT:-}" ]; then
   cctx --quiet "${CCTX_DEFAULT}"
 fi
+`
+
+// The prompt segment's escapes go inside the markers each shell uses for text
+// that takes up no room, or line editing loses track of the cursor. zsh also
+// expands % in the prompt, so a folder name's % is doubled.
+const zshPrompt = `
+cctx_ps1() {
+  local __cctx_name __cctx_sgr=""
+  __cctx_segment || return 0
+  __cctx_name="${__cctx_name//\%/%%}"
+  if [ -n "${NO_COLOR:-}" ]; then
+    printf '(claude:%s) ' "${__cctx_name}"
+  else
+    printf '%%{\033[2m%%}(claude:%%{\033[22%sm%%}%s%%{\033[39;2m%%})%%{\033[22m%%} ' "${__cctx_sgr:+;${__cctx_sgr}}" "${__cctx_name}"
+  fi
+}
+`
+
+const bashPrompt = `
+cctx_ps1() {
+  local __cctx_name __cctx_sgr=""
+  __cctx_segment || return 0
+  if [ -n "${NO_COLOR:-}" ]; then
+    printf '(claude:%s) ' "${__cctx_name}"
+  else
+    printf '\001\033[2m\002(claude:\001\033[22%sm\002%s\001\033[39;2m\002)\001\033[22m\002 ' "${__cctx_sgr:+;${__cctx_sgr}}" "${__cctx_name}"
+  fi
+}
 `
 
 const zshCompletion = `

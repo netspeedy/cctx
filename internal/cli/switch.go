@@ -82,7 +82,7 @@ func (a *app) switchTo(name string) error {
 	if err != nil {
 		return err
 	}
-	if err := a.writeEval(shell.Switch(name, dir, a.previousName())); err != nil {
+	if err := a.writeEval(shell.Switch(name, dir, a.previousName(), profileSGR(name, dir))); err != nil {
 		return err
 	}
 	if a.quiet {
@@ -96,7 +96,7 @@ func (a *app) unset(args []string) error {
 	if len(args) > 0 {
 		return fmt.Errorf("-u takes no arguments: %w", errUsage)
 	}
-	if err := a.writeEval(shell.Switch("", "", a.previousName())); err != nil {
+	if err := a.writeEval(shell.Switch("", "", a.previousName(), "")); err != nil {
 		return err
 	}
 	dir, _ := profiles.DefaultDir(a.env)
@@ -163,7 +163,7 @@ func (a *app) complete() error {
 	if err != nil {
 		return nil
 	}
-	names = append(names, "new", "rules", "pull", "migrate", "init", "version", "help")
+	names = append(names, "new", "profile", "rules", "pull", "migrate", "init", "version", "help")
 	_, err = fmt.Fprintln(a.stdout, strings.Join(names, "\n"))
 	return err
 }

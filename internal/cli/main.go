@@ -100,6 +100,8 @@ func (a *app) dispatch(args []string) error {
 		return a.previous(rest)
 	case "new":
 		return a.newProfile(rest)
+	case "profile":
+		return a.profile(rest)
 	case "rules":
 		return a.rules(rest)
 	case "pull":
@@ -177,6 +179,8 @@ Usage:
   cctx -u, --unset             Use no profile (Claude Code's own ~/.claude)
 
   cctx new NAME [--rules URL]  Create a profile, optionally with a rules repo
+  cctx profile NAME [--color COLOUR]
+                               Show or set the colour NAME shows in, in the prompt
   cctx rules [PROFILE]         Show a profile's rules checkout
   cctx rules clone [--profile P] URL
                                Clone a rules repo into a profile that has none
@@ -192,6 +196,10 @@ Environment:
   CCTX_DEFAULT    Profile new terminals start on
   CCTX_PROFILES   Folder that holds the profiles (default ~/.claude/profiles)
   CCTX_IGNORE_FZF Set to list profiles instead of opening the fzf picker
+  NO_COLOR        Set to leave the prompt segment uncoloured
+
+A COLOUR is 0 to 255, #rrggbb, black, red, green, yellow, blue, magenta, cyan
+or white, or auto for the one cctx picks from the profile's name.
 
 Run ` + "`cctx migrate --help`" + ` for the migrate options.
 `

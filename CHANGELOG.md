@@ -4,6 +4,19 @@ All notable changes to cctx are recorded here. The format follows [Keep a Change
 
 ## Unreleased
 
+### Added
+
+- The prompt segment shows each profile's name in a colour of its own, with the brackets drawn faint. cctx picks a colour from the name, and `cctx profile NAME --color COLOUR` sets your own: a number from 0 to 255, `#rrggbb` or a colour name, or `auto` to go back to the picked one. Set `NO_COLOR` to leave the segment uncoloured.
+
+### Changed
+
+- `profile` is now a cctx command, so it can't be a profile's name. A profile folder called `profile` no longer shows in the list.
+
+### Fixed
+
+- The prompt segment named the profile a terminal last switched to even after `CLAUDE_CONFIG_DIR` was changed by hand. It now shows the folder that's actually in use.
+- In zsh, a `%` in the name of a folder you set as `CLAUDE_CONFIG_DIR` was read as a prompt escape instead of shown.
+
 ## [0.1.2] - 2026-12-04
 
 ### Fixed

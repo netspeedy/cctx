@@ -128,6 +128,15 @@ zsh only runs the command in `PROMPT` with the `prompt_subst` option set. Many z
 already, and setting it twice does no harm. [Prompt and completion](/cctx/reference/prompt-and-completion/)
 lists what the segment prints in every state.
 
+Each profile's name shows in a colour of its own, which cctx picks from the name. To choose a
+different one, such as 173 for `work`:
+
+```bash
+cctx profile work --color 173
+```
+
+[Colours](/cctx/reference/prompt-and-completion/#colours) shows every colour you can use.
+
 ## Tab completion
 
 The integration also completes profile names and cctx's commands after `cctx`. In bash it works as

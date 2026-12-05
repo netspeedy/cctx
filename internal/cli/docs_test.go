@@ -39,6 +39,7 @@ func TestCLIReferenceCoversEveryFlag(t *testing.T) {
 
 	commands := map[string]*pflag.FlagSet{
 		"newFlags":        newProfileFlags(new(string)),
+		"profileFlags":    profileFlags(new(string)),
 		"rulesFlags":      rulesFlags(),
 		"rulesCloneFlags": rulesCloneFlags(new(string)),
 		"pullFlags":       pullFlags(new(bool)),

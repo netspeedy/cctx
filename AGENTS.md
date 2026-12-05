@@ -8,7 +8,8 @@ This repository is public. Nothing in it names a real organisation, person, priv
 
 - `cmd/cctx/`: the entrypoint only. All logic is under `internal/`.
 - `internal/cli`: the command line. `MainWithEnv` takes the environment as a map, so tests never touch the real one.
-- `internal/profiles`: finding profiles and working out which one is active.
+- `internal/profiles`: finding profiles, working out which one is active, and the `cctx.json` each profile keeps its colour in.
+- `internal/color`: checking prompt colours, turning them into escape codes, and picking one from a profile's name.
 - `internal/shell`: the `cctx init` integration and the code the shell function sources.
 - `internal/rules`: cloning, inspecting and pulling a profile's rules, and the settings they need.
 - `internal/migrate`: copying history between Claude folders and pruning the originals.
@@ -43,6 +44,8 @@ make website-test      # the site in headless Chrome
 - The path exported as `CLAUDE_CONFIG_DIR` is the profile folder exactly as `profiles.Dir` builds it: cleaned, with symlinks left unresolved. Claude Code keys each profile's Keychain login to that string, so changing how it's built signs every user out.
 - Every value written into the eval file goes through `shell.Quote`.
 - Writes to `settings.json` go through `settings.Save`, which replaces the file atomically, and merges keep every key cctx doesn't manage.
+- A profile without a colour of its own gets `color.Pick`'s. Changing `color.Palette`, its order or the hash recolours every such profile for every user, so `TestPickedColoursStayTheSame` pins it. The docs draw the same palette from `website/src/components/ColourSwatches.astro`, which `TestDocsShowThePickedColours` keeps in step.
+- `cctx_ps1` wraps every escape in the shell's zero-width markers (`%{ %}` in zsh, `\001 \002` in bash) and doubles `%` in zsh, or line editing misplaces the cursor. `TestShellIntegration` checks the exact bytes in both shells.
 
 ## Code comments
 

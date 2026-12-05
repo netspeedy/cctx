@@ -1,7 +1,9 @@
 ---
 title: Prompt and completion
-description: What the cctx_ps1 prompt segment prints in each state, how to add it in zsh and bash, and how tab completion and the fzf picker work.
+description: What the cctx_ps1 prompt segment prints in each state, how to add it in zsh and bash, how to choose each profile's colour, and how tab completion and the fzf picker work.
 ---
+
+import ColourSwatches from "../../../components/ColourSwatches.astro";
 
 `eval "$(cctx init)"` defines a prompt segment, `cctx_ps1`, and tab completion for `cctx`, as well as
 the `cctx` function itself.
@@ -20,6 +22,7 @@ With `work` and `personal` profiles, it prints:
 | a `CLAUDE_CONFIG_DIR` you set yourself, such as `~/elsewhere` | `(claude:elsewhere) ` | `(claude:elsewhere) ` |
 
 The segment ends in a space, so it sits in front of your existing prompt without running into it.
+It's in colour too, as [Colours](#colours) below describes.
 
 ### Adding it to your prompt
 
@@ -39,6 +42,60 @@ PS1='$(cctx_ps1)'"${PS1}"
 The single quotes matter: they keep `$(cctx_ps1)` from running once when the file loads, so it runs
 each time the prompt is drawn instead.
 
+## Colours
+
+The brackets and `claude:` are drawn faint, and the profile's name in a colour of its own, so you
+can tell profiles apart at a glance:
+
+<ColourSwatches set="sample" />
+
+Each profile starts with a colour cctx picks from its name, which is the same in every terminal. To
+choose your own, give `cctx profile` the profile's name and `--color`:
+
+```bash
+cctx profile work --color 173
+```
+
+```text title="Output"
+work now shows in colour 173.
+```
+
+A terminal that's on `work` changes straight away, and others change the next time they switch to
+it. `--color auto` goes back to the colour cctx picked, and `cctx profile work` on its own tells you
+which colour `work` shows in now. The colour is kept in `cctx.json` in the profile's folder.
+
+`(claude:none)` and a `CLAUDE_CONFIG_DIR` you set yourself show in your terminal's normal text
+colour. Set `NO_COLOR` to anything to leave the whole segment uncoloured.
+
+### Colours you can use
+
+A colour is a number from 0 to 255, a hex colour such as `#d75f00`, or one of eight names:
+`black`, `red`, `green`, `yellow`, `blue`, `magenta`, `cyan` and `white`, which are the same as 0
+to 7.
+
+0 to 15 come from your terminal's theme, so they look different from one terminal to the next.
+They're shown here with xterm's defaults:
+
+<ColourSwatches set="system" />
+
+16 to 231 and the greys from 232 to 255 look the same in every terminal that shows 256 colours:
+
+<ColourSwatches set="cube" />
+
+<ColourSwatches set="greys" />
+
+A hex colour needs a terminal that shows 24-bit colour. Where yours doesn't, pick the nearest
+number above instead.
+
+### The colours cctx picks
+
+A profile you haven't given a colour gets one of these, chosen from its name. They read on dark and
+light backgrounds alike, and none of them is red, which prompts often use for a failed command:
+
+<ColourSwatches set="picked" />
+
+Two profiles can land on the same one. Give one of them its own with `--color`.
+
 ## Tab completion
 
 After `cctx `, Tab offers your profiles and then cctx's commands. They come from
@@ -48,6 +105,7 @@ After `cctx `, Tab offers your profiles and then cctx's commands. They come from
 personal
 work
 new
+profile
 rules
 pull
 migrate

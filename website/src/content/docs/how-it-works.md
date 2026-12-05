@@ -27,13 +27,15 @@ env | grep -E "^(CLAUDE_CONFIG_DIR|CCTX_)" | sort
 ```text title="Output"
 CCTX_PREVIOUS=
 CCTX_PROFILE=work
+CCTX_PROFILE_COLOR=38;5;166
 CLAUDE_CONFIG_DIR=/home/me/.claude/profiles/work
 ```
 
-`CCTX_PROFILE` is the profile's name, for the prompt segment and for shells started from this one.
-`CCTX_PREVIOUS` is where the terminal was before, which is what `cctx -` goes back to. Programs you
-start from this terminal inherit all three, so a Claude Code session started here stays on `work`
-even if the terminal switches later.
+`CCTX_PROFILE` is the profile's name, for the prompt segment and for shells started from this one,
+and `CCTX_PROFILE_COLOR` is the colour the prompt segment shows it in. `CCTX_PREVIOUS` is where the
+terminal was before, which is what `cctx -` goes back to. Programs you start from this terminal
+inherit all of them, so a Claude Code session started here stays on `work` even if the terminal
+switches later.
 
 The `cctx` binary can't change its parent shell's environment, so the shell function does it. The
 function gives the binary a temporary file, the binary writes the `export` lines into it, and the
