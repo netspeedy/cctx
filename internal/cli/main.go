@@ -21,6 +21,9 @@ type app struct {
 	parentName func() string
 	// interactive reports whether stdout is a terminal, for the fzf picker.
 	interactive bool
+	// stderrTerminal reports whether stderr is a terminal, where the switch
+	// messages can be in colour.
+	stderrTerminal bool
 	// quiet drops the "Switched to" note, for the switch a new shell makes
 	// to CCTX_DEFAULT. Errors still show.
 	quiet bool
@@ -29,11 +32,12 @@ type app struct {
 // Main runs cctx with the current process's environment.
 func Main(args []string, stdout, stderr io.Writer) int {
 	a := &app{
-		env:         envMap(os.Environ()),
-		stdout:      stdout,
-		stderr:      stderr,
-		parentName:  parentProcessName,
-		interactive: isTerminal(stdout),
+		env:            envMap(os.Environ()),
+		stdout:         stdout,
+		stderr:         stderr,
+		parentName:     parentProcessName,
+		interactive:    isTerminal(stdout),
+		stderrTerminal: isTerminal(stderr),
 	}
 	return a.run(args)
 }

@@ -61,11 +61,11 @@ Created profile "work" in ~/.claude/profiles/work. Switch to it with: cctx work
 Created profile "personal" in ~/.claude/profiles/personal. Switch to it with: cctx personal
   personal
   work
-Switched to profile "work".
+✔ Switched to profile "work".
   personal
 * work
 work
-Using no profile: Claude Code's own ~/.claude.
+✔ Using no profile: Claude Code's own ~/.claude.
 ```
 
 Start `claude` after switching and run `/login` once. From then on, every terminal on that profile uses that login.
