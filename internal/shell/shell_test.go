@@ -29,8 +29,8 @@ func TestQuoteSurvivesHostileValues(t *testing.T) {
 
 func TestSwitchToNoProfileUnsetsAndMarks(t *testing.T) {
 	t.Parallel()
-	code := Switch("", "", "work")
-	for _, want := range []string{"unset CLAUDE_CONFIG_DIR", "export CCTX_PROFILE=''", "export CCTX_PREVIOUS='work'"} {
+	code := Switch("", "", "work", "")
+	for _, want := range []string{"unset CLAUDE_CONFIG_DIR CCTX_PROFILE_COLOR", "export CCTX_PROFILE=''", "export CCTX_PREVIOUS='work'"} {
 		if !strings.Contains(code, want) {
 			t.Errorf("missing %q in:\n%s", want, code)
 		}

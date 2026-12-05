@@ -15,6 +15,10 @@ export const newFlags = [
   { flag: "--rules", arg: "URL", description: "Clone this git repository into the new profile's `rules/` folder." },
 ];
 
+export const profileFlags = [
+  { flag: "--color", arg: "COLOUR", description: "Set the colour: a number from 0 to 255, `#rrggbb`, a name such as `green`, or `auto` for the one cctx picks from the profile's name." },
+];
+
 export const rulesCloneFlags = [
   { flag: "--profile", arg: "NAME", description: "The profile to clone into. Without it, the active profile." },
 ];
@@ -43,6 +47,7 @@ export const versionFlags = [
 ```bash
 cctx [NAME | - | -c | -u]
 cctx new NAME [--rules URL]
+cctx profile NAME [--color COLOUR]
 cctx rules [PROFILE]
 cctx rules clone [--profile NAME] URL
 cctx pull [PROFILE | --all]
@@ -79,8 +84,31 @@ folder's instructions out of it. [How it works](/cctx/how-it-works/) explains wh
 <FlagTable flags={newFlags} />
 
 A profile name is lower-case letters, digits, dots, dashes and underscores, starting with a letter or
-digit. The names of cctx's own commands (`help`, `init`, `migrate`, `new`, `pull`, `rules` and
-`version`) can't be profiles.
+digit. The names of cctx's own commands (`help`, `init`, `migrate`, `new`, `profile`, `pull`,
+`rules` and `version`) can't be profiles.
+
+## cctx profile
+
+```bash
+cctx profile NAME [--color COLOUR]
+```
+
+Prints the colour the profile's name shows in, in the prompt segment, and says whether cctx picked
+it from the name. With `--color`, it sets the colour first:
+
+<FlagTable flags={profileFlags} />
+
+```bash
+cctx profile work --color 173
+```
+
+```text title="Output"
+work now shows in colour 173.
+```
+
+A terminal on that profile changes straight away, and others change the next time they switch to
+it. [Colours](/cctx/reference/prompt-and-completion/#colours) shows every colour you can use and the
+ones cctx picks from.
 
 ## cctx rules
 
@@ -161,6 +189,7 @@ same.
 | `CCTX_DEFAULT` | The profile new terminals start on. Set it before the `eval` line. |
 | `CCTX_PROFILES` | The folder that holds the profiles, as an absolute path. The default is `~/.claude/profiles`. |
 | `CCTX_IGNORE_FZF` | Set to anything to list the profiles instead of opening the fzf picker. |
+| `NO_COLOR` | Set to anything to leave the prompt segment, and the name in `cctx profile`'s output, uncoloured. |
 
 cctx sets these itself, for the shell function and the prompt segment:
 
@@ -168,6 +197,7 @@ cctx sets these itself, for the shell function and the prompt segment:
 | --- | --- |
 | `CLAUDE_CONFIG_DIR` | The active profile's folder. Unset when no profile is active. This is the variable Claude Code reads. |
 | `CCTX_PROFILE` | The active profile's name. Empty after `cctx -u`, which tells new shells that "no profile" was chosen on purpose. |
+| `CCTX_PROFILE_COLOR` | The colour the prompt segment shows the profile's name in, as terminal escape codes such as `38;5;173`. Unset when no profile is active. |
 | `CCTX_PREVIOUS` | The profile the terminal was on before the last switch, for `cctx -`. |
 
 The shell integration also runs `cctx --quiet NAME` to start a new terminal on `CCTX_DEFAULT`, and

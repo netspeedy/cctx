@@ -15,7 +15,7 @@ import (
 var namePattern = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]*$`)
 
 // Reserved names can't be profiles because they're cctx's own subcommands.
-var Reserved = []string{"help", "init", "migrate", "new", "pull", "rules", "version"}
+var Reserved = []string{"help", "init", "migrate", "new", "profile", "pull", "rules", "version"}
 
 // Env is the environment a command runs with.
 type Env map[string]string
