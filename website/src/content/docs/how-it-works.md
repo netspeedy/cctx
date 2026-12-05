@@ -17,7 +17,7 @@ cctx work
 ```
 
 ```text title="Output"
-Switched to profile "work".
+✔ Switched to profile "work".
 ```
 
 ```bash
@@ -52,7 +52,7 @@ cctx -u
 ```
 
 ```text title="Output"
-Using no profile: Claude Code's own ~/.claude.
+✔ Using no profile: Claude Code's own ~/.claude.
 ```
 
 ```bash

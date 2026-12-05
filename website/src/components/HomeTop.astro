@@ -34,11 +34,11 @@ function output(line: string): string {
   if ((match = line.match(/^([* ] )(\S+)$/))) {
     return match[1] === "* " ? span("p", "* ") + span("h", match[2]) : `  ${esc(match[2])}`;
   }
-  if ((match = line.match(/^(Switched to profile )("[^"]+")(\.)$/))) {
-    return esc(match[1]) + span("v", match[2]) + esc(match[3]);
+  if ((match = line.match(/^✔ (Switched to profile )("[^"]+")(\.)$/))) {
+    return span("y", "✔") + " " + esc(match[1]) + span("v", match[2]) + esc(match[3]);
   }
-  if ((match = line.match(/^(Using no profile: Claude Code's own )(\S+)(\.)$/))) {
-    return esc(match[1]) + span("u", match[2]) + esc(match[3]);
+  if ((match = line.match(/^✔ (Using no profile: Claude Code's own )(\S+)(\.)$/))) {
+    return span("y", "✔") + " " + esc(match[1]) + span("u", match[2]) + esc(match[3]);
   }
   if ((match = line.match(/^(\w+:) (~\/\S+)$/))) return span("h", match[1]) + " " + span("u", match[2]);
   if ((match = line.match(/^( {2}\w+ +)(.*)$/))) return span("m", match[1]) + esc(match[2]);
@@ -64,9 +64,9 @@ const session = (steps: Step[]) =>
 
 const switching: Step[] = [
   { command: ["cctx"], output: "  personal\n  work" },
-  { command: ["cctx work"], output: 'Switched to profile "work".' },
+  { command: ["cctx work"], output: '✔ Switched to profile "work".' },
   { command: ["cctx"], output: "  personal\n* work" },
-  { command: ["cctx -"], output: "Using no profile: Claude Code's own ~/.claude." },
+  { command: ["cctx -"], output: "✔ Using no profile: Claude Code's own ~/.claude." },
 ];
 const rules: Step[] = [
   {

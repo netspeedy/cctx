@@ -58,9 +58,9 @@ import subprocess
 import tempfile
 import urllib.request
 import xml.etree.ElementTree as ET
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Callable
 
 import uharfbuzz as hb
 from fontTools import subset
@@ -92,6 +92,8 @@ CYAN_2 = "#A8ECFF"
 CYAN_3 = "#18A8FF"
 AMBER = "#F5B841"
 WHITE = "#FFFFFF"
+GREEN = "#3CD788"  # the tick before a switch's message
+TICK = "✔"
 
 
 def mix(colour: str, other: str, share: float) -> str:
@@ -660,13 +662,17 @@ def prompt_format() -> str:
 
 
 def switch_message() -> str:
-    """What a switch prints, from internal/cli/switch.go, with %s for the profile's name.
-    `cctx -` goes back through the same switch, so it prints the same."""
+    """What a switch prints after its tick, from internal/cli/switch.go, with %s for the
+    profile's name. `cctx -` goes back through the same switch, so it prints the same."""
     text = SWITCH_GO.read_text(encoding="utf-8")
-    found = re.findall(r'Fprintf\(a\.stderr, "(Switched to profile %q\.)\\n", name\)', text)
-    if len(found) != 1 or "return a.switchTo(previous)" not in text:
-        raise SystemExit(f"{SWITCH_GO.name} no longer prints one message for every switch")
-    return found[0].replace("%q", '"%s"')
+    found = re.findall(
+        r'Fprintf\(a\.stderr, "%s (Switched to profile \\"%s\\"\.)\\n", a\.tick\(\), a\.paint\(name,',
+        text,
+    )
+    ticked = f'a.paint("{TICK}", "32"' in text
+    if len(found) != 1 or not ticked or "return a.switchTo(previous)" not in text:
+        raise SystemExit(f"{SWITCH_GO.name} no longer prints one ticked message for every switch")
+    return found[0].replace('\\"', '"')
 
 
 PROFILES_ROOT = profiles_root()
@@ -1118,13 +1124,24 @@ class Stack:
         lines = [
             self.prompt_runs(TERMINAL.before(last))
             + [(TERMINAL.switches[last].command, INK, False)],
-            [(SWITCHED % TERMINAL.switches[last].to.name, INK_2, False)],
+            self.switched_runs(TERMINAL.switches[last].to),
         ]
         for n, switch in enumerate(TERMINAL.switches):
             lines.append(self.prompt_runs(TERMINAL.before(n)) + [(switch.command, INK, True)])
-            lines.append([(SWITCHED % switch.to.name, INK_2, False)])
+            lines.append(self.switched_runs(switch.to))
         lines.append(self.prompt_runs(TERMINAL.switches[last].to))
         return lines
+
+    @staticmethod
+    def switched_runs(profile: Profile) -> list[tuple[str, str, bool]]:
+        """What a switch prints: the tick, then the message with the name in its colour."""
+        before, after = SWITCHED.split("%s")
+        return [
+            (TICK, GREEN, False),
+            (" " + before, INK_2, False),
+            (profile.name, profile.colour, False),
+            (after, INK_2, False),
+        ]
 
     @staticmethod
     def prompt_runs(profile: Profile) -> list[tuple[str, str, bool]]:
@@ -1462,6 +1479,21 @@ class Stack:
             )
         return "".join(out)
 
+    def tick_el(self, x: float, y: float, cw: float, colour: str) -> str:
+        """A check mark one cell wide, drawn because JetBrains Mono has no ✔."""
+        h = CAP * self.TERM_SIZE
+        points = [
+            (x + 0.12 * cw, y - 0.46 * h),
+            (x + 0.4 * cw, y - 0.08 * h),
+            (x + 0.9 * cw, y - h),
+        ]
+        d = "M" + " L".join(f"{num(px)} {num(py)}" for px, py in points)
+        return (
+            f'<path d="{d}" fill="none" stroke="{colour}" '
+            f'stroke-width="{num(self.TERM_SIZE * 0.13)}" stroke-linecap="round" '
+            'stroke-linejoin="round" />'
+        )
+
     def term_el(self) -> str:
         """The terminal's last three lines, scrolling at each Enter, with the command typed a
         character at a time and the cursor after it."""
@@ -1477,6 +1509,10 @@ class Stack:
             if any(typed for _, _, typed in line):
                 typed_lines += 1
             for text, colour, typed in line:
+                if text == TICK:
+                    rows.append(self.tick_el(tx + col * cw, y, cw, colour))
+                    col += 1
+                    continue
                 if not typed:
                     rows.append(
                         f'<text class="mono" x="{num(tx + col * cw)}" y="{num(y)}" '
