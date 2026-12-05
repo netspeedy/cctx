@@ -82,14 +82,20 @@ func (a *app) switchTo(name string) error {
 	if err != nil {
 		return err
 	}
-	if err := a.writeEval(shell.Switch(name, dir, a.previousName(), profileSGR(name, dir))); err != nil {
+	sgr := profileSGR(name, dir)
+	if err := a.writeEval(shell.Switch(name, dir, a.previousName(), sgr)); err != nil {
 		return err
 	}
 	if a.quiet {
 		return nil
 	}
-	_, err = fmt.Fprintf(a.stderr, "Switched to profile %q.\n", name)
+	_, err = fmt.Fprintf(a.stderr, "%s Switched to profile \"%s\".\n", a.tick(), a.paint(name, sgr, a.stderrTerminal))
 	return err
+}
+
+// tick marks a switch that worked, as kubectx does.
+func (a *app) tick() string {
+	return a.paint("✔", "32", a.stderrTerminal)
 }
 
 func (a *app) unset(args []string) error {
@@ -100,7 +106,7 @@ func (a *app) unset(args []string) error {
 		return err
 	}
 	dir, _ := profiles.DefaultDir(a.env)
-	_, err := fmt.Fprintf(a.stderr, "Using no profile: Claude Code's own %s.\n", a.tilde(dir))
+	_, err := fmt.Fprintf(a.stderr, "%s Using no profile: Claude Code's own %s.\n", a.tick(), a.tilde(dir))
 	return err
 }
 

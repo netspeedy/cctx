@@ -55,7 +55,8 @@ func (a *app) profile(args []string) error {
 	if picked {
 		how = ", picked from its name"
 	}
-	_, err = fmt.Fprintf(a.stdout, "%s %s in colour %s%s.\n", a.paint(name, value), verb, value, how)
+	sgr, _ := color.SGR(value)
+	_, err = fmt.Fprintf(a.stdout, "%s %s in colour %s%s.\n", a.paint(name, sgr, a.interactive), verb, value, how)
 	return err
 }
 
@@ -94,13 +95,9 @@ func (a *app) recolorTerminal(name, dir string) error {
 	return a.writeEval(shell.Recolor(profileSGR(name, dir)))
 }
 
-// paint shows text in a colour when the output is a terminal that wants it.
-func (a *app) paint(text, value string) string {
-	if !a.interactive || a.env["NO_COLOR"] != "" {
-		return text
-	}
-	sgr, err := color.SGR(value)
-	if err != nil {
+// paint shows text in a colour when it's going to a terminal that wants one.
+func (a *app) paint(text, sgr string, terminal bool) string {
+	if !terminal || sgr == "" || a.env["NO_COLOR"] != "" {
 		return text
 	}
 	return "\x1b[" + sgr + "m" + text + "\x1b[39m"
