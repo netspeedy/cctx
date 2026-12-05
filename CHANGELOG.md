@@ -4,6 +4,8 @@ All notable changes to cctx are recorded here. The format follows [Keep a Change
 
 ## Unreleased
 
+## [0.2.0] - 2026-12-05
+
 ### Added
 
 - The prompt segment shows each profile's name in a colour of its own, with the brackets drawn faint. cctx picks a colour from the name, and `cctx profile NAME --color COLOUR` sets your own: a number from 0 to 255, `#rrggbb` or a colour name, or `auto` to go back to the picked one. Set `NO_COLOR` to leave the segment uncoloured.
