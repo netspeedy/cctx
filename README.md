@@ -46,26 +46,15 @@ eval "$(cctx init)"
 
 ## Try it
 
+<img src="assets/cctx-try-it.svg" width="100%" alt="A terminal creates work and personal profiles with cctx new, switches to work so the prompt shows (claude:work), sets work's colour to 173 with cctx profile, switches to personal, then goes back to work with cctx -.">
+
 ```bash
 cctx new work
 cctx new personal
-cctx
 cctx work
-cctx
-cctx -c
+cctx profile work --color 173
+cctx personal
 cctx -
-```
-
-```text
-Created profile "work" in ~/.claude/profiles/work. Switch to it with: cctx work
-Created profile "personal" in ~/.claude/profiles/personal. Switch to it with: cctx personal
-  personal
-  work
-✔ Switched to profile "work".
-  personal
-* work
-work
-✔ Using no profile: Claude Code's own ~/.claude.
 ```
 
 Start `claude` after switching and run `/login` once. From then on, every terminal on that profile uses that login.

@@ -6,6 +6,7 @@ description: Install cctx, load its shell function in zsh or bash, and set up a 
 import { TabItem, Tabs } from "@astrojs/starlight/components";
 import InstallTabs from "../../components/InstallTabs.astro";
 import NextSteps from "../../components/NextSteps.astro";
+import tryIt from "../../assets/try-it.svg?url";
 
 cctx is a single binary for macOS and Linux, and a small shell function that zsh or bash loads when
 it starts. Switching profile changes your shell's environment, which a program can't do from outside
@@ -127,6 +128,16 @@ PS1='$(cctx_ps1)'"${PS1}"
 zsh only runs the command in `PROMPT` with the `prompt_subst` option set. Many zsh setups set it
 already, and setting it twice does no harm. [Prompt and completion](/cctx/reference/prompt-and-completion/)
 lists what the segment prints in every state.
+
+With it in place, switching looks like this:
+
+<img
+  src={tryIt}
+  width="877"
+  height="327"
+  style={{ width: "100%", height: "auto" }}
+  alt="A terminal creates work and personal profiles with cctx new, switches to work so the prompt shows (claude:work), sets work's colour to 173 with cctx profile, switches to personal, then goes back to work with cctx -."
+/>
 
 Each profile's name shows in a colour of its own, which cctx picks from the name. To choose a
 different one, such as 173 for `work`:

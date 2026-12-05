@@ -132,6 +132,7 @@ website-test:
 
 readme-hero:
 	uv run scripts/readme/build_readme_hero.py
+	uv run scripts/readme/build_try_it.py
 
 clean:
 	rm -rf dist bin
