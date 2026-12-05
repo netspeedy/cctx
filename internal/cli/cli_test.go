@@ -69,7 +69,7 @@ func TestProfileColor(t *testing.T) {
 		{[]string{"profile", "work", "--color", "#D75F00"}, "work now shows in colour #d75f00.\n"},
 		{[]string{"profile", "work", "--color", "pink"}, ""},
 		{[]string{"profile", "work"}, "work shows in colour #d75f00.\n"},
-		{[]string{"profile", "work", "--color", "auto"}, "work now shows in colour 166, picked from its name.\n"},
+		{[]string{"profile", "work", "--color", "Auto"}, "work now shows in colour 166, picked from its name.\n"},
 	}
 	for _, step := range steps {
 		stdout, stderr, code := runCLI(t, env, step.args...)

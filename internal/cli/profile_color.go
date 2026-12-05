@@ -3,6 +3,7 @@ package cli
 import (
 	"fmt"
 	"path/filepath"
+	"strings"
 
 	"github.com/spf13/pflag"
 
@@ -33,7 +34,7 @@ func (a *app) profile(args []string) error {
 	verb := "shows"
 	if fs.Changed("color") {
 		value := ""
-		if colour != color.Auto {
+		if !strings.EqualFold(strings.TrimSpace(colour), color.Auto) {
 			if value, err = color.Normalize(colour); err != nil {
 				return err
 			}
