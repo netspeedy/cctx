@@ -1,0 +1,131 @@
+---
+// Swatches for the prompt colours: the terminal's 16, the 256-colour cube and
+// greys, the ones cctx picks from, or a sample prompt. 0 to 15 come from each
+// terminal's theme, so they're drawn with xterm's defaults.
+interface Props {
+  set: "system" | "cube" | "greys" | "picked" | "sample";
+}
+
+const { set } = Astro.props;
+
+// internal/color's tests check this against color.Palette.
+const picked = [166, 98, 64, 168, 30, 133, 136, 32];
+
+const xterm = [
+  "#000000", "#cd0000", "#00cd00", "#cdcd00", "#0000ee", "#cd00cd", "#00cdcd", "#e5e5e5",
+  "#7f7f7f", "#ff0000", "#00ff00", "#ffff00", "#5c5cff", "#ff00ff", "#00ffff", "#ffffff",
+];
+const level = [0, 95, 135, 175, 215, 255];
+const hex = (...rgb: number[]) => "#" + rgb.map((v) => v.toString(16).padStart(2, "0")).join("");
+
+function colour(n: number): string {
+  if (n < 16) return xterm[n];
+  if (n < 232) {
+    const i = n - 16;
+    return hex(level[Math.floor(i / 36)], level[Math.floor(i / 6) % 6], level[i % 6]);
+  }
+  const grey = 8 + (n - 232) * 10;
+  return hex(grey, grey, grey);
+}
+
+function ink(background: string): string {
+  const channel = (i: number) => {
+    const c = parseInt(background.slice(i, i + 2), 16) / 255;
+    return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+  };
+  const luminance = 0.2126 * channel(1) + 0.7152 * channel(3) + 0.0722 * channel(5);
+  return luminance > 0.179 ? "#000000" : "#ffffff";
+}
+
+const range = (from: number, to: number) => Array.from({ length: to - from + 1 }, (_, i) => from + i);
+
+const groups: { columns: number; numbers: number[] }[] =
+  set === "system"
+    ? [{ columns: 8, numbers: range(0, 15) }]
+    : set === "cube"
+      ? range(0, 5).map((red) => ({ columns: 6, numbers: range(16 + red * 36, 51 + red * 36) }))
+      : set === "greys"
+        ? [{ columns: 12, numbers: range(232, 255) }]
+        : [{ columns: 8, numbers: picked }];
+
+const sample = [
+  { name: "work", n: picked[0] },
+  { name: "personal", n: 133 },
+  { name: "acme", n: 32 },
+];
+---
+
+{
+  set === "sample" ? (
+    <div class="ns-prompt not-content" role="img" aria-label="Three prompts, each with its profile's name in a different colour">
+      {sample.map(({ name, n }) => (
+        <div>
+          <span class="ns-faint">(claude:</span>
+          <span style={`color: ${colour(n)}`}>{name}</span>
+          <span class="ns-faint">)</span> <span class="ns-arrow">❯</span>
+        </div>
+      ))}
+    </div>
+  ) : (
+    <div class="ns-swatches not-content">
+      {groups.map(({ columns, numbers }) => (
+        <ul style={`--columns: ${columns}`}>
+          {numbers.map((n) => (
+            <li style={`background: ${colour(n)}; color: ${ink(colour(n))}`} title={`${n}, ${colour(n)}`}>
+              {n}
+            </li>
+          ))}
+        </ul>
+      ))}
+    </div>
+  )
+}
+
+<style>
+  .ns-swatches {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.75rem;
+    margin-block: 1rem 1.5rem;
+  }
+  .ns-swatches ul {
+    display: grid;
+    grid-template-columns: repeat(var(--columns), 2.25rem);
+    gap: 2px;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+  .ns-swatches li {
+    display: grid;
+    place-items: center;
+    height: 2.25rem;
+    margin: 0;
+    border-radius: 3px;
+    box-shadow: inset 0 0 0 1px rgb(127 127 127 / 0.25);
+    font-family: var(--sl-font-mono);
+    font-size: 0.6875rem;
+    font-variant-numeric: tabular-nums;
+  }
+  @media (max-width: 30rem) {
+    .ns-swatches ul {
+      grid-template-columns: repeat(min(var(--columns), 8), 2.25rem);
+    }
+  }
+  .ns-prompt {
+    margin-block: 1rem 1.5rem;
+    padding: 1rem 1.25rem;
+    border-radius: 0.5rem;
+    background: #0d1117;
+    color: #e6edf3;
+    font-family: var(--sl-font-mono);
+    font-size: 0.875rem;
+    line-height: 1.75;
+  }
+  .ns-faint {
+    color: #7d8590;
+  }
+  .ns-arrow {
+    color: #bc8cff;
+  }
+</style>

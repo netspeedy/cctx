@@ -649,11 +649,12 @@ def profiles_root() -> str:
 
 
 def prompt_format() -> str:
-    """The prompt segment cctx_ps1 prints for a profile, from internal/shell/shell.go."""
+    """The prompt segment cctx_ps1 prints for a profile, from internal/shell/shell.go: its
+    uncoloured form, which zsh and bash each print."""
     found = re.findall(
-        r"printf '(\(claude:%s\)) ' \"\$\{CCTX_PROFILE\}\"", SHELL_GO.read_text(encoding="utf-8")
+        r"printf '(\(claude:%s\)) ' \"\$\{__cctx_name\}\"", SHELL_GO.read_text(encoding="utf-8")
     )
-    if len(found) != 1:
+    if len(found) != 2:
         raise SystemExit(f"{SHELL_GO.name}'s cctx_ps1 no longer prints (claude:NAME)")
     return found[0]
 

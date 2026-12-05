@@ -82,6 +82,7 @@ A profile is a folder under `~/.claude/profiles/`. Switching sets `CLAUDE_CONFIG
 | `cctx -c` | Prints the active profile. |
 | `cctx -u` | Uses no profile: Claude Code's own `~/.claude`. |
 | `cctx new NAME` | Creates a profile, with `--rules URL` to clone a rules repository into it. |
+| `cctx profile NAME` | Shows the colour the profile's name has in your prompt, and sets it with `--color`. |
 
 New terminals start with no profile. To start them on one, set `CCTX_DEFAULT` before the `eval` line:
 
@@ -98,6 +99,14 @@ The integration also defines `cctx_ps1` for your prompt. It prints `(claude:NAME
 setopt prompt_subst
 PROMPT='$(cctx_ps1)'"${PROMPT}"
 ```
+
+The name shows in a colour cctx picks for each profile, so you can tell them apart at a glance. Choose your own with a number from 0 to 255, `#rrggbb` or a name such as `green`, or set `NO_COLOR` to leave the prompt uncoloured:
+
+```bash
+cctx profile work --color 173
+```
+
+The [colour reference](https://netspeedy.github.io/cctx/reference/prompt-and-completion/#colours) shows every colour you can use.
 
 Tab completion for profile names comes with it in both shells.
 

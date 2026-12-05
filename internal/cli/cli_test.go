@@ -55,6 +55,36 @@ func TestSwitchWithoutTheShellFunctionExplainsHowToLoadIt(t *testing.T) {
 	}
 }
 
+func TestProfileColor(t *testing.T) {
+	t.Parallel()
+	env := isolatedEnv(t, nil)
+	if _, stderr, code := runCLI(t, env, "new", "work"); code != 0 {
+		t.Fatalf("new failed: %s", stderr)
+	}
+	steps := []struct {
+		args []string
+		want string
+	}{
+		{[]string{"profile", "work"}, "work shows in colour 166, picked from its name.\n"},
+		{[]string{"profile", "work", "--color", "#D75F00"}, "work now shows in colour #d75f00.\n"},
+		{[]string{"profile", "work", "--color", "pink"}, ""},
+		{[]string{"profile", "work"}, "work shows in colour #d75f00.\n"},
+		{[]string{"profile", "work", "--color", "auto"}, "work now shows in colour 166, picked from its name.\n"},
+	}
+	for _, step := range steps {
+		stdout, stderr, code := runCLI(t, env, step.args...)
+		if step.want == "" {
+			if code == 0 {
+				t.Errorf("%v succeeded, want an error", step.args)
+			}
+			continue
+		}
+		if code != 0 || stdout != step.want {
+			t.Errorf("%v: code %d, stdout %q, stderr %q; want %q", step.args, code, stdout, stderr, step.want)
+		}
+	}
+}
+
 func TestNewRejectsExistingAndReservedNames(t *testing.T) {
 	t.Parallel()
 	env := isolatedEnv(t, nil)
@@ -98,8 +128,10 @@ alias rm=false mktemp=false
 eval "$(cctx init ` + name + `)"
 cctx new work >/dev/null && cctx new personal >/dev/null
 export CCTX_DEFAULT=personal
-cctx work 2>/dev/null; echo "1 ${CLAUDE_CONFIG_DIR##*/}|$CCTX_PROFILE|$(cctx_ps1)"
-cctx personal 2>/dev/null; cctx - 2>/dev/null; echo "2 $CCTX_PROFILE"
+cctx work 2>/dev/null; echo "1 ${CLAUDE_CONFIG_DIR##*/}|$CCTX_PROFILE|$(NO_COLOR=1 cctx_ps1)|$(cctx_ps1)"
+cctx profile work --color 173 >/dev/null; echo "1b $(cctx_ps1)"
+cctx personal 2>/dev/null; cctx - 2>/dev/null; echo "2 $CCTX_PROFILE|$(cctx_ps1)"
+CLAUDE_CONFIG_DIR=/elsewhere/50%off; echo "2b $(NO_COLOR=1 cctx_ps1)|$(cctx_ps1)"
 cctx -u 2>/dev/null; echo "3 [${CLAUDE_CONFIG_DIR:-}]|${CCTX_PROFILE+set}|$(cctx_ps1)"
 ` + sub + ` 'eval "$(cctx init ` + name + `)"; echo "4 [${CLAUDE_CONFIG_DIR:-}]"'
 env -u CCTX_PROFILE -u CCTX_PREVIOUS ` + sub + ` 'eval "$(cctx init ` + name + `)"; echo "5 $CCTX_PROFILE|$(cctx_ps1)"'
@@ -115,10 +147,25 @@ echo "6 $(find "$TMPDIR" -name 'cctx.*' | wc -l | tr -d ' ')"
 			if err != nil {
 				t.Fatalf("%v\n%s", err, out)
 			}
+			// zsh expands % in a prompt, and each shell has its own markers for
+			// escapes that take up no room.
+			open, closing, foreign := "\x01", "\x02", "50%off"
+			if name == "zsh" {
+				open, closing, foreign = "%{", "%}", "50%%off"
+			}
+			segment := func(sgr, profile string) string {
+				if sgr != "" {
+					sgr = ";" + sgr
+				}
+				return open + "\x1b[2m" + closing + "(claude:" + open + "\x1b[22" + sgr + "m" + closing + profile +
+					open + "\x1b[39;2m" + closing + ")" + open + "\x1b[22m" + closing + " "
+			}
 			want := strings.Join([]string{
-				"1 work|work|(claude:work) ",
-				"2 work",
-				"3 []|set|(claude:none) ",
+				"1 work|work|(claude:work) |" + segment("38;5;166", "work"),
+				"1b " + segment("38;5;173", "work"),
+				"2 work|" + segment("38;5;173", "work"),
+				"2b (claude:" + foreign + ") |" + segment("", foreign),
+				"3 []|set|" + segment("", "none"),
 				"4 []",
 				"5 personal|",
 				"6 0",
