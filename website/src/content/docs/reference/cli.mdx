@@ -127,7 +127,7 @@ cctx rules clone [--profile NAME] URL
 ```
 
 Clones a rules repository into a profile whose `rules/` folder is missing or empty, then adds its
-excludes and plugin to the profile's settings. [Sharing rules with a team](/cctx/guides/sharing-rules/)
+excludes and plugin to the profile's settings and links its skills into the profile. [Sharing rules with a team](/cctx/guides/sharing-rules/)
 covers the repository's layout.
 
 <FlagTable flags={rulesCloneFlags} />
@@ -138,8 +138,9 @@ covers the repository's layout.
 cctx pull [PROFILE | --all]
 ```
 
-Fast-forwards rules checkouts with `git pull --ff-only`. It never merges, rebases or stashes. A
-checkout that can't fast-forward is reported as failed, the rest still update, and cctx exits with
+Fast-forwards rules checkouts with `git pull --ff-only`, then updates each profile's settings and
+skill links, even when nothing new came in. It never merges, rebases or stashes. A checkout that
+can't fast-forward is reported as failed, the rest still update, and cctx exits with
 status 1. Without a profile name or `--all` it pulls the active profile's rules.
 
 <FlagTable flags={pullFlags} />

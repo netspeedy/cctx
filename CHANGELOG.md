@@ -4,6 +4,14 @@ All notable changes to cctx are recorded here. The format follows [Keep a Change
 
 ## Unreleased
 
+### Added
+
+- A rules repository can keep skills in a top-level `skills/` folder. cctx links each one into the profile's `skills/` folder, where Claude Code lists it as a plain `/name` instead of `/plugin:name`. It never replaces a skill the profile already has under that name, and says so instead.
+
+### Changed
+
+- `cctx pull` sets up the profile for its rules even when the checkout is already up to date, so a profile cloned with an older cctx picks up its skills. It only rewrites `settings.json` when something in it changes.
+
 ## [0.3.0] - 2026-12-05
 
 ### Changed

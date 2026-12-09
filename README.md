@@ -109,13 +109,13 @@ Claude Code loads every Markdown file in a profile's `rules/` folder, in every p
 cctx new work --rules git@github.com:acme/claude-rules.git
 ```
 
-A rules repository holds Markdown files at the top level or in folders. `README.md`, `CHANGELOG.md`, `LICENSE.md`, `CONTRIBUTING.md`, `SECURITY.md`, `AGENTS.md` and `CLAUDE.md` are for people browsing the repository, and cctx adds them to the profile's `claudeMdExcludes` so Claude Code doesn't load them. A repository can also carry a Claude Code plugin, with hooks or skills, under `plugins/` and described by `.claude-plugin/marketplace.json`; cctx registers it and switches its plugins on in the profile's settings. Keep rules repositories private, because rules tend to describe your own systems.
+A rules repository holds Markdown files at the top level or in folders. `README.md`, `CHANGELOG.md`, `LICENSE.md`, `CONTRIBUTING.md`, `SECURITY.md`, `AGENTS.md` and `CLAUDE.md` are for people browsing the repository, and cctx adds them to the profile's `claudeMdExcludes` so Claude Code doesn't load them. Skills go in `skills/`, one folder each with its `SKILL.md`, and cctx links each one into the profile's `skills/` folder so it shows as a plain `/name`. A repository can also carry a Claude Code plugin with hooks under `plugins/`, described by `.claude-plugin/marketplace.json`; cctx registers it and switches its plugins on in the profile's settings. Keep rules repositories private, because rules tend to describe your own systems.
 
 | Command | What it does |
 |---|---|
 | `cctx rules [PROFILE]` | Shows the profile's rules checkout: remote, branch, and whether it's behind or has local changes. |
 | `cctx rules clone [--profile P] URL` | Clones a rules repository into a profile that doesn't have one. |
-| `cctx pull [PROFILE \| --all]` | Fast-forwards rules checkouts with `git pull --ff-only`. It never merges, rebases or stashes, and reports anything that can't fast-forward. |
+| `cctx pull [PROFILE \| --all]` | Fast-forwards rules checkouts with `git pull --ff-only` and links any new skills. It never merges, rebases or stashes, and reports anything that can't fast-forward. |
 
 To change a rule, edit the file in the profile's `rules/` folder, commit and push. Everyone else picks it up with `cctx pull`. A change to a rules plugin needs `/reload-plugins`, or a new session, before Claude Code uses it. [Sharing rules with a team](https://netspeedy.github.io/cctx/guides/sharing-rules/) covers setting up a team's repository.
 

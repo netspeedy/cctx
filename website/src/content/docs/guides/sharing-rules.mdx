@@ -22,6 +22,9 @@ claude-rules/
 ├── languages/
 │   ├── go.md
 │   └── typescript.md
+├── skills/
+│   └── release-notes/
+│       └── SKILL.md
 ├── .claude-plugin/
 │   └── marketplace.json
 └── plugins/
@@ -30,8 +33,13 @@ claude-rules/
 
 Every Markdown file is a rule except the ones written for people browsing the repository:
 `README.md`, `CHANGELOG.md`, `LICENSE.md`, `CONTRIBUTING.md`, `SECURITY.md`, `AGENTS.md` and
-`CLAUDE.md` at the top level. cctx tells Claude Code to skip those, and everything under `plugins/`
-and `.github/`.
+`CLAUDE.md` at the top level. cctx tells Claude Code to skip those, and everything under `plugins/`,
+`skills/` and `.github/`.
+
+Skills go in `skills/`, one folder each with its `SKILL.md`. cctx links each one into the profile's
+own `skills/` folder, so Claude Code lists it as `/release-notes`. A skill inside a plugin works too,
+but Claude Code always lists a plugin's skills under the plugin's name, as
+`/acme-tools:release-notes`.
 
 The plugin part is optional. A repository can carry a Claude Code plugin, with hooks or skills,
 under `plugins/`, described by `.claude-plugin/marketplace.json`:
@@ -126,6 +134,7 @@ cat ~/.claude/profiles/work/settings.json
     "/home/me/.claude/profiles/work/rules/AGENTS.md",
     "/home/me/.claude/profiles/work/rules/CLAUDE.md",
     "/home/me/.claude/profiles/work/rules/plugins/**",
+    "/home/me/.claude/profiles/work/rules/skills/**",
     "/home/me/.claude/profiles/work/rules/.github/**"
   ],
   "enabledPlugins": {
@@ -144,6 +153,20 @@ cat ~/.claude/profiles/work/settings.json
 
 cctx only adds to this file. Other settings in it are kept, and a plugin you've switched off stays
 off.
+
+Each skill gets a link in the profile's `skills/` folder:
+
+```bash
+readlink ~/.claude/profiles/work/skills/release-notes
+```
+
+```text title="Output"
+../rules/skills/release-notes
+```
+
+If the profile already has a skill with the same name, cctx leaves yours where it is, doesn't link
+the team's, and tells you so each time you clone or pull. Move yours aside and run `cctx pull` to use
+the team's.
 
 ## Get your team's changes
 
@@ -168,6 +191,10 @@ acme: updated 5272e0b..265aacb
 personal: no rules folder
 work: already up to date
 ```
+
+When a pull brings in a new skill, its line ends with `linked the release-notes skill`. Every pull
+also checks the profile's settings and skill links, even when there's nothing new, so after you
+upgrade cctx a pull sets up anything the new version handles.
 
 A pull only fast-forwards. cctx never merges, rebases or stashes, so if your checkout has commits or
 changes that stop a fast-forward, that profile is reported as failed, the others still update, and
