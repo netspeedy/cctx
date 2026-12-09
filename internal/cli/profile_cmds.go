@@ -86,7 +86,7 @@ func (a *app) newProfile(args []string) error {
 		return err
 	}
 	if rulesURL != "" {
-		if err := rules.Clone(dir, rulesURL); err != nil {
+		if _, err := rules.Clone(dir, rulesURL); err != nil {
 			return fmt.Errorf("created %s, but its rules didn't clone: %w", a.tilde(dir), err)
 		}
 	}
@@ -182,11 +182,34 @@ func (a *app) rulesClone(args []string) error {
 	if err != nil {
 		return err
 	}
-	if err := rules.Clone(dir, fs.Arg(0)); err != nil {
+	applied, err := rules.Clone(dir, fs.Arg(0))
+	if err != nil {
 		return err
 	}
-	_, err = fmt.Fprintf(a.stdout, "Cloned %s into %s. New sessions on %s load it.\n", fs.Arg(0), a.tilde(rules.Dir(dir)), name)
+	out := fmt.Sprintf("Cloned %s into %s. New sessions on %s load it.\n", fs.Arg(0), a.tilde(rules.Dir(dir)), name)
+	_, err = io.WriteString(a.stdout, out+a.takenSkills(name, dir, applied))
 	return err
+}
+
+// linkedSkills ends a pull's line with the skills it linked.
+func linkedSkills(names []string) string {
+	switch len(names) {
+	case 0:
+		return ""
+	case 1:
+		return fmt.Sprintf(", linked the %s skill", names[0])
+	default:
+		return fmt.Sprintf(", linked the %s and %s skills", strings.Join(names[:len(names)-1], ", "), names[len(names)-1])
+	}
+}
+
+func (a *app) takenSkills(profile, dir string, applied rules.Applied) string {
+	var b strings.Builder
+	for _, name := range applied.Taken {
+		fmt.Fprintf(&b, "%s: %s already exists, so the rules' %s skill isn't linked. Move yours aside and run cctx pull to link the rules' copy.\n",
+			profile, a.tilde(filepath.Join(dir, "skills", name)), name)
+	}
+	return b.String()
 }
 
 func (a *app) pull(args []string) error {
@@ -225,7 +248,7 @@ func (a *app) pull(args []string) error {
 			failed++
 			line = fmt.Sprintf("%s: failed: %v\n", name, result.Err)
 		} else {
-			line = fmt.Sprintf("%s: %s\n", name, result.Outcome)
+			line = fmt.Sprintf("%s: %s%s\n", name, result.Outcome, linkedSkills(result.Applied.Linked)) + a.takenSkills(name, dir, result.Applied)
 		}
 		if _, err := io.WriteString(a.stdout, line); err != nil {
 			return err

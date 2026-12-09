@@ -107,9 +107,12 @@ deleting one leaves its Keychain item behind.
 
 Claude Code loads every Markdown file in `rules/` inside its folder, in every project, so a profile's
 `rules/` folder applies to every session on that profile. cctx makes that folder a git checkout and
-adds the files in it that aren't rules, such as `README.md` and `plugins/`, to `claudeMdExcludes` in
-the profile's `settings.json`. That setting lists files and patterns Claude Code doesn't load.
-[Sharing rules with a team](/cctx/guides/sharing-rules/) shows the list.
+adds the files in it that aren't rules, such as `README.md`, `plugins/` and `skills/`, to
+`claudeMdExcludes` in the profile's `settings.json`. That setting lists files and patterns Claude Code
+doesn't load. [Sharing rules with a team](/cctx/guides/sharing-rules/) shows the list.
+
+Claude Code looks for your own skills in `skills/` inside its folder, so cctx links each skill in the
+rules folder's `skills/` there.
 
 ## Keeping ~/.claude out of profiles
 

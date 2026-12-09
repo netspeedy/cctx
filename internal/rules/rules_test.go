@@ -1,9 +1,13 @@
 package rules
 
 import (
+	"bytes"
+	"encoding/json"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -33,8 +37,9 @@ func write(t *testing.T, path, content string) {
 	}
 }
 
-// rulesRepo makes a bare repository with a rule, a README and a plugin
-// marketplace, and returns its path and a working clone to push from.
+// rulesRepo makes a bare repository with a rule, a README, a plugin
+// marketplace and two skills, and returns its path and a working clone to push
+// from. The notes folder under skills/ has no SKILL.md, so it isn't a skill.
 func rulesRepo(t *testing.T) (bare, work string) {
 	t.Helper()
 	base := t.TempDir()
@@ -45,6 +50,10 @@ func rulesRepo(t *testing.T) (bare, work string) {
 	write(t, filepath.Join(work, "RULES.md"), "Be kind.\n")
 	write(t, filepath.Join(work, "README.md"), "For people.\n")
 	write(t, filepath.Join(work, ".claude-plugin", "marketplace.json"), `{"name": "acme", "plugins": [{"name": "base", "source": "./plugins/base"}]}`)
+	for _, name := range []string{"lint", "review"} {
+		write(t, filepath.Join(work, "skills", name, "SKILL.md"), "---\nname: "+name+"\n---\nThe team's "+name+".\n")
+	}
+	write(t, filepath.Join(work, "skills", "notes", "README.md"), "Not a skill.\n")
 	run(t, work, "git", "add", "-A")
 	run(t, work, "git", "commit", "-q", "-m", "rules")
 	run(t, work, "git", "push", "-q", "origin", "HEAD:main")
@@ -58,7 +67,7 @@ func TestCloneWritesExcludesAndPlugin(t *testing.T) {
 	if err := os.MkdirAll(profile, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := Clone(profile, bare); err != nil {
+	if _, err := Clone(profile, bare); err != nil {
 		t.Fatal(err)
 	}
 	doc, err := settings.Load(filepath.Join(profile, "settings.json"))
@@ -66,7 +75,11 @@ func TestCloneWritesExcludesAndPlugin(t *testing.T) {
 		t.Fatal(err)
 	}
 	excludes := strings.Join(doc.Excludes(), "\n")
-	for _, want := range []string{filepath.Join(profile, "rules", "README.md"), filepath.Join(profile, "rules", "plugins", "**")} {
+	for _, want := range []string{
+		filepath.Join(profile, "rules", "README.md"),
+		filepath.Join(profile, "rules", "plugins", "**"),
+		filepath.Join(profile, "rules", "skills", "**"),
+	} {
 		if !strings.Contains(excludes, want) {
 			t.Errorf("excludes missing %s:\n%s", want, excludes)
 		}
@@ -77,8 +90,80 @@ func TestCloneWritesExcludesAndPlugin(t *testing.T) {
 	if enabled, _ := doc["enabledPlugins"].(map[string]any); enabled["base@acme"] != true {
 		t.Errorf("plugin not enabled: %v", doc["enabledPlugins"])
 	}
-	if err := Clone(profile, bare); err == nil {
+	if _, err := Clone(profile, bare); err == nil {
 		t.Error("a second clone into a profile with rules should fail")
+	}
+}
+
+func TestCloneLinksSkillsWithoutReplacingAnything(t *testing.T) {
+	t.Parallel()
+	bare, _ := rulesRepo(t)
+	profile := filepath.Join(t.TempDir(), "work")
+	write(t, filepath.Join(profile, "skills", "lint", "SKILL.md"), "My own lint.\n")
+
+	applied, err := Clone(profile, bare)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(applied.Linked, []string{"review"}) || !slices.Equal(applied.Taken, []string{"lint"}) {
+		t.Fatalf("got %+v", applied)
+	}
+	link := filepath.Join(profile, "skills", "review")
+	if target, err := os.Readlink(link); err != nil || target != filepath.Join("..", "rules", "skills", "review") {
+		t.Fatalf("review link is %q, %v", target, err)
+	}
+	if data, err := os.ReadFile(filepath.Join(link, "SKILL.md")); err != nil || !strings.Contains(string(data), "The team's review.") {
+		t.Fatalf("review link doesn't reach the rules' skill: %q, %v", data, err)
+	}
+	if data, _ := os.ReadFile(filepath.Join(profile, "skills", "lint", "SKILL.md")); string(data) != "My own lint.\n" {
+		t.Errorf("the profile's own lint skill changed: %q", data)
+	}
+	if _, err := os.Lstat(filepath.Join(profile, "skills", "notes")); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("a folder without SKILL.md was linked: %v", err)
+	}
+
+	applied, err = Apply(profile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(applied.Linked) != 0 || !slices.Equal(applied.Taken, []string{"lint"}) {
+		t.Errorf("applying again got %+v", applied)
+	}
+}
+
+func TestPullAppliesWhenUpToDateAndLeavesSettingsAlone(t *testing.T) {
+	t.Parallel()
+	bare, _ := rulesRepo(t)
+	profile := filepath.Join(t.TempDir(), "work")
+	if err := os.MkdirAll(profile, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Clone(profile, bare); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(profile, "settings.json")
+	doc, err := settings.Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Claude Code writes settings.json in its own key order and indentation.
+	written, err := json.Marshal(map[string]any{"theme": "dark", "claudeMdExcludes": doc["claudeMdExcludes"], "enabledPlugins": doc["enabledPlugins"], "extraKnownMarketplaces": doc["extraKnownMarketplaces"]})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, written, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(filepath.Join(profile, "skills", "review")); err != nil {
+		t.Fatal(err)
+	}
+
+	got := Pull(profile)
+	if got.Err != nil || got.Outcome != "already up to date" || !slices.Equal(got.Applied.Linked, []string{"review"}) {
+		t.Fatalf("got %+v", got)
+	}
+	if after, _ := os.ReadFile(path); !bytes.Equal(after, written) {
+		t.Errorf("settings.json was rewritten with nothing to change:\n%s", after)
 	}
 }
 
@@ -108,7 +193,7 @@ func TestPullFastForwardsAndReportsFailures(t *testing.T) {
 	if err := os.MkdirAll(profile, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := Clone(profile, bare); err != nil {
+	if _, err := Clone(profile, bare); err != nil {
 		t.Fatal(err)
 	}
 	if got := Pull(profile); got.Err != nil || got.Outcome != "already up to date" {
