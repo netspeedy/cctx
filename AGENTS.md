@@ -11,7 +11,7 @@ This repository is public. Nothing in it names a real organisation, person, priv
 - `internal/profiles`: finding profiles, working out which one is active, and the `cctx.json` each profile keeps its colour in.
 - `internal/color`: checking prompt colours, turning them into escape codes, and picking one from a profile's name.
 - `internal/shell`: the `cctx init` integration and the code the shell function sources.
-- `internal/rules`: cloning, inspecting and pulling a profile's rules, and the settings they need.
+- `internal/rules`: cloning, inspecting and pulling a profile's rules, the settings they need, and linking their skills into the profile.
 - `internal/migrate`: copying history between Claude folders and pruning the originals.
 - `internal/settings`, `internal/fsutil`: settings.json handling and file helpers.
 
@@ -41,6 +41,7 @@ make website-test      # the site in headless Chrome
 ## Rules that must not regress
 
 - cctx never deletes a user's files, except `migrate --prune`. That deletes only a file whose copy in the target is byte-identical, or a symlink whose copy in the target points where `migrate` would point it, and never one that belongs to an open session. A broken link is never copied or deleted.
+- cctx only ever adds links to a profile's `skills/` folder. It never replaces or removes anything there, even a link it made. `rules.Apply` runs on every pull, so it leaves `settings.json` untouched when nothing in it changes.
 - The path exported as `CLAUDE_CONFIG_DIR` is the profile folder exactly as `profiles.Dir` builds it: cleaned, with symlinks left unresolved. Claude Code keys each profile's Keychain login to that string, so changing how it's built signs every user out.
 - Every value written into the eval file goes through `shell.Quote`.
 - Writes to `settings.json` go through `settings.Save`, which replaces the file atomically, and merges keep every key cctx doesn't manage.

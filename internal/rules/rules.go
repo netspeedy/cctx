@@ -25,41 +25,116 @@ func Dir(profileDir string) string {
 }
 
 // Clone checks a repository out as the profile's rules folder and updates the
-// profile's settings to match.
-func Clone(profileDir, url string) error {
+// profile to match.
+func Clone(profileDir, url string) (Applied, error) {
 	dir := Dir(profileDir)
 	entries, err := os.ReadDir(dir)
 	switch {
 	case errors.Is(err, os.ErrNotExist):
 	case err != nil:
-		return err
+		return Applied{}, err
 	case len(entries) > 0:
-		return fmt.Errorf("%s already has rules in it; remove it first if you want to clone a different repository", dir)
+		return Applied{}, fmt.Errorf("%s already has rules in it; remove it first if you want to clone a different repository", dir)
 	}
 	if out, err := git(profileDir, "clone", "--quiet", url, "rules"); err != nil {
-		return fmt.Errorf("git clone %s failed: %s", url, out)
+		return Applied{}, fmt.Errorf("git clone %s failed: %s", url, out)
 	}
 	return Apply(profileDir)
 }
 
-// Apply writes the settings a profile's rules folder needs: excludes for the
-// files in it that aren't rules, and its plugin marketplace if it has one.
-func Apply(profileDir string) error {
+// Applied is what Apply did with the rules folder's skills.
+type Applied struct {
+	// Linked are skills newly linked into the profile.
+	Linked []string
+	// Taken are skills left unlinked because the profile's skills folder
+	// already has something else by that name.
+	Taken []string
+}
+
+// Apply sets a profile up for its rules folder: excludes for the files in it
+// that aren't rules, its plugin marketplace if it has one, and a link in the
+// profile's skills folder for each of its skills. Claude Code lists a plugin's
+// skills under the plugin's name, and linked ones under their own. Apply never
+// replaces anything already in the profile, and only rewrites settings.json
+// when something in it changes.
+func Apply(profileDir string) (Applied, error) {
 	path := filepath.Join(profileDir, "settings.json")
 	doc, err := settings.Load(path)
 	if err != nil {
-		return err
+		return Applied{}, err
+	}
+	before, err := json.Marshal(doc)
+	if err != nil {
+		return Applied{}, err
 	}
 	dir := Dir(profileDir)
 	doc.AddExcludes(Excludes(dir)...)
 	market, err := readMarketplace(dir)
 	if err != nil {
-		return err
+		return Applied{}, err
 	}
 	if market != nil {
 		doc.AddDirectoryMarketplace(market.Name, dir, market.plugins())
 	}
-	return doc.Save(path)
+	after, err := json.Marshal(doc)
+	if err != nil {
+		return Applied{}, err
+	}
+	if !bytes.Equal(before, after) {
+		if err := doc.Save(path); err != nil {
+			return Applied{}, err
+		}
+	}
+	return linkSkills(profileDir)
+}
+
+// linkSkills links each skill in the rules folder's skills/ into the
+// profile's skills folder. The links are relative, so they survive the profile
+// folder moving.
+func linkSkills(profileDir string) (Applied, error) {
+	var applied Applied
+	source := filepath.Join(Dir(profileDir), "skills")
+	entries, err := os.ReadDir(source)
+	if errors.Is(err, os.ErrNotExist) {
+		return applied, nil
+	}
+	if err != nil {
+		return applied, err
+	}
+	skills := filepath.Join(profileDir, "skills")
+	for _, entry := range entries {
+		name := entry.Name()
+		skill := filepath.Join(source, name)
+		if info, err := os.Stat(filepath.Join(skill, "SKILL.md")); err != nil || !info.Mode().IsRegular() {
+			continue
+		}
+		link := filepath.Join(skills, name)
+		if _, err := os.Lstat(link); err == nil {
+			if !sameFile(link, skill) {
+				applied.Taken = append(applied.Taken, name)
+			}
+			continue
+		} else if !errors.Is(err, os.ErrNotExist) {
+			return applied, err
+		}
+		if err := os.MkdirAll(skills, 0o700); err != nil {
+			return applied, err
+		}
+		if err := os.Symlink(filepath.Join("..", "rules", "skills", name), link); err != nil {
+			return applied, fmt.Errorf("linking the %s skill into %s: %w", name, skills, err)
+		}
+		applied.Linked = append(applied.Linked, name)
+	}
+	return applied, nil
+}
+
+func sameFile(a, b string) bool {
+	infoA, err := os.Stat(a)
+	if err != nil {
+		return false
+	}
+	infoB, err := os.Stat(b)
+	return err == nil && os.SameFile(infoA, infoB)
 }
 
 // Excludes lists the paths in a rules folder Claude Code shouldn't load, in
@@ -71,7 +146,11 @@ func Excludes(rulesDir string) []string {
 		for _, name := range metaFiles {
 			out = append(out, filepath.Join(form, name))
 		}
-		out = append(out, filepath.Join(form, "plugins", "**"), filepath.Join(form, ".github", "**"))
+		out = append(out,
+			filepath.Join(form, "plugins", "**"),
+			filepath.Join(form, "skills", "**"),
+			filepath.Join(form, ".github", "**"),
+		)
 	}
 	return out
 }
@@ -170,11 +249,14 @@ func Inspect(profileDir string) (Status, error) {
 // PullResult is what happened to one profile's rules on a pull.
 type PullResult struct {
 	Outcome string
+	Applied Applied
 	Err     error
 }
 
-// Pull fast-forwards a profile's rules checkout. It never merges, rebases or
-// stashes: anything that can't fast-forward is reported as a failure.
+// Pull fast-forwards a profile's rules checkout, then applies it even when
+// nothing new came in, so a newer cctx sets up a checkout it hadn't before.
+// It never merges, rebases or stashes: anything that can't fast-forward is
+// reported as a failure.
 func Pull(profileDir string) PullResult {
 	st, err := Inspect(profileDir)
 	if err != nil {
@@ -192,13 +274,15 @@ func Pull(profileDir string) PullResult {
 		return PullResult{Err: errors.New(firstLine(out))}
 	}
 	after, _ := git(dir, "rev-parse", "--short", "HEAD")
-	if before == after {
-		return PullResult{Outcome: "already up to date"}
+	outcome := "already up to date"
+	if before != after {
+		outcome = fmt.Sprintf("updated %s..%s", before, after)
 	}
-	if err := Apply(profileDir); err != nil {
+	applied, err := Apply(profileDir)
+	if err != nil {
 		return PullResult{Err: err}
 	}
-	return PullResult{Outcome: fmt.Sprintf("updated %s..%s", before, after)}
+	return PullResult{Outcome: outcome, Applied: applied}
 }
 
 func git(dir string, args ...string) (string, error) {
