@@ -4,6 +4,8 @@ All notable changes to cctx are recorded here. The format follows [Keep a Change
 
 ## Unreleased
 
+## [0.4.0] - 2026-12-09
+
 ### Added
 
 - A rules repository can keep skills in a top-level `skills/` folder. cctx links each one into the profile's `skills/` folder, where Claude Code lists it as a plain `/name` instead of `/plugin:name`. It never replaces a skill the profile already has under that name, and says so instead.
