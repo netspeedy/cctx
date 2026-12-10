@@ -4,6 +4,8 @@ All notable changes to cctx are recorded here. The format follows [Keep a Change
 
 ## Unreleased
 
+## [0.4.1] - 2026-12-10
+
 ## [0.4.0] - 2026-12-09
 
 ### Added
