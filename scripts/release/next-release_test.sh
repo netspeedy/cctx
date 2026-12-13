@@ -71,6 +71,10 @@ bot "deps: bump something else"
 git tag v1.26.2
 bot "build: refresh the pinned tools"
 expect "the line's next patch" previous_tag=v1.26.2 next_tag=v1.26.3 bump=patch
+git update-ref refs/remotes/origin/main main
+commit "fix: resolve a held update on the line"
+git update-ref refs/remotes/origin/release/v1.26 release/v1.26
+expect "a person's fix on the line" next_tag=v1.26.3 bump=patch
 git checkout -q main
 expect "a line's release on main" previous_tag=v1.26.1 next_tag=v1.27.0
 

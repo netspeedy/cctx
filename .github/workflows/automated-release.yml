@@ -133,7 +133,12 @@ jobs:
         if: steps.release.outputs.release_required == 'true'
         env:
           PREVIOUS_TAG: ${{ steps.release.outputs.previous_tag }}
-        run: bash scripts/release/automated-only.sh "${PREVIOUS_TAG}" "${RELEASE_SHA}" >> "${GITHUB_OUTPUT}"
+        run: |
+          if [[ "${IS_LINE}" == true ]]; then
+            bash scripts/release/release-line.sh automated "${PREVIOUS_TAG}" "${RELEASE_SHA}" >> "${GITHUB_OUTPUT}"
+          else
+            bash scripts/release/automated-only.sh "${PREVIOUS_TAG}" "${RELEASE_SHA}" >> "${GITHUB_OUTPUT}"
+          fi
 
       # The bot updates waiting behind a person's change go out on the last stable release's line.
       - name: Add the bot updates to the release line
@@ -146,8 +151,9 @@ jobs:
           LINE_REMOTE="https://x-access-token:${RELEASE_AUTOMATION_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" \
             bash scripts/release/release-line.sh build "${RELEASE_SHA}" >> "${GITHUB_OUTPUT}"
 
+      # A line's notes list its commits, and main's changelog gets the release's heading.
       - name: Check the changelog has the release's entries
-        if: steps.release.outputs.candidate_required == 'true'
+        if: steps.release.outputs.candidate_required == 'true' && env.IS_LINE != 'true'
         env:
           PREVIOUS_TAG: ${{ steps.release.outputs.previous_tag }}
         run: bash scripts/release/check-changelog.sh entries "${PREVIOUS_TAG}" "${RELEASE_SHA}"
@@ -327,7 +333,7 @@ jobs:
           if [[ "${LINE_OUTCOME}" == failure ]]; then
             body="Adding the bot updates to ${LINE} failed, so they aren't released. ${RUN_URL}"
           elif [[ -n "${HELD}" ]]; then
-            body="\"${HELD_SUBJECT}\" (${HELD}) doesn't cherry-pick onto \`${LINE}\`, so it and the bot updates after it aren't released until someone resolves it or the waiting candidate on main is promoted. ${RUN_URL}"
+            body="\"${HELD_SUBJECT}\" (${HELD}) doesn't cherry-pick onto \`${LINE}\`, so it and the bot updates after it wait. Resolve it on the line with \`git cherry-pick -x ${HELD}\` and push; because a person made that patch, it then waits for a promotion. Promoting the candidate on main releases them too. ${RUN_URL}"
           else
             body="A release from \`${LINE}\` failed, so its bot updates aren't released. Validation: ${VALIDATION_URL} Release run: ${RUN_URL}"
           fi

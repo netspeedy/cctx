@@ -83,6 +83,8 @@ build
 expect "a second build with nothing new" picked=0 pushed=false
 
 bash "${line_script}" accepts origin/release/v1.0 >/dev/null || fail "the line isn't accepted"
+[[ "$(bash "${line_script}" automated v1.0.0 origin/release/v1.0)" == $'automated_only=true\nhuman_commits=0' ]] ||
+  fail "the line's own commits aren't automated"
 bash "${line_script}" accepts main >/dev/null || fail "main isn't accepted"
 bash "${line_script}" current origin/release/v1.0 2>/dev/null || fail "the line isn't current"
 [[ "$(bash "${line_script}" root origin/release/v1.0)" == v1.0.0 ]] || fail "the line's root isn't v1.0.0"
@@ -90,19 +92,20 @@ bash "${line_script}" current origin/release/v1.0 2>/dev/null || fail "the line 
 
 line_head="$(git rev-parse origin/release/v1.0)"
 git checkout -q -b forged origin/release/v1.0
-person app "fix: slipped onto the line by hand"
+person app "fix: made on the line by hand"
 git push -q -f origin HEAD:release/v1.0
 git fetch -q origin
-if bash "${line_script}" accepts origin/release/v1.0 >/dev/null 2>&1; then
-  fail "a person's commit on the line is accepted"
+bash "${line_script}" accepts origin/release/v1.0 >/dev/null || fail "a person's fix on the line isn't accepted"
+if grep -qx automated_only=true <<<"$(bash "${line_script}" automated v1.0.0 origin/release/v1.0)"; then
+  fail "a person's fix on the line would release by itself"
 fi
 git reset -q --hard "${line_head}"
 git -c user.name=someone -c user.email=someone@example.com \
   -c author.name="dependabot[bot]" -c author.email="${dependabot}" commit -q --allow-empty -m "deps: committed by someone"
 git push -q -f origin HEAD:release/v1.0
 git fetch -q origin
-if bash "${line_script}" accepts origin/release/v1.0 >/dev/null 2>&1; then
-  fail "a bot commit someone else committed is accepted"
+if grep -qx automated_only=true <<<"$(bash "${line_script}" automated v1.0.0 origin/release/v1.0)"; then
+  fail "a bot commit someone else committed would release by itself"
 fi
 git push -q -f origin "${line_head}:refs/heads/release/v1.0"
 git fetch -q origin
@@ -118,6 +121,19 @@ bot deps "deps: an update after that"
 publish
 build
 expect "an update that needs the person's change" picked=0 pushed=false "held=${held}"
+
+git checkout -q -b resolve origin/release/v1.0
+if git -c user.name=someone -c user.email=someone@example.com cherry-pick -x "${held}" >/dev/null 2>&1; then
+  fail "the held update applied after all"
+fi
+git show "${held}:shared" >shared
+git add shared
+GIT_EDITOR=true git -c user.name=someone -c user.email=someone@example.com cherry-pick --continue >/dev/null
+git push -q origin HEAD:release/v1.0
+git checkout -q main
+git fetch -q origin
+build
+expect "the updates after one a person resolved on the line" picked=1 pushed=true held=
 
 git tag v1.0.1 origin/release/v1.0
 git tag v1.1.0 main

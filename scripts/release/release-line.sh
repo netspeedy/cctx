@@ -11,9 +11,13 @@
 #     bot commit after it wait. It prints line= alone when that release predates release lines,
 #     because a line runs the workflows of the release it's built on.
 #   release-line.sh accepts <commit>
-#     Exits 0 when <commit> may be released: it's on main, or it's on its line and every commit
-#     since the line's stable release was authored by an automated account and committed by
-#     netspeedybot.
+#     Exits 0 when <commit> may be released: it's on main, or on the line of a stable release
+#     that's on main.
+#   release-line.sh automated <since tag> <commit>
+#     Prints automated_only=true when every commit in <since tag>..<commit> was authored by an
+#     automated account and committed by netspeedybot, so the line can release it by itself.
+#     A person's fix on the line, such as resolving a held update with git cherry-pick -x, waits
+#     for a promotion like any change a person makes. Also prints human_commits=.
 #   release-line.sh current <commit>
 #     Exits 0 when <commit> is on main, or its line is built on main's last stable release, so a
 #     line a promotion has overtaken releases nothing more.
@@ -29,7 +33,7 @@ set -euo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 netspeedybot="45371234+netspeedybot@users.noreply.github.com"
 bots="$(sed -n 's/^[[:space:]]*automated\["\([^"]*\)"\] = 1$/\1/p' "${here}/automated-only.sh")"
-usage="usage: $0 build [<main commit>] | accepts <commit> | current <commit> | root <commit> | highest <tag>"
+usage="usage: $0 build [<main commit>] | accepts <commit> | automated <since tag> <commit> | current <commit> | root <commit> | highest <tag>"
 
 is_bot() {
   grep -qxF -- "$1" <<<"${bots}"
@@ -48,14 +52,19 @@ on_main() {
   git merge-base --is-ancestor "$1" origin/main
 }
 
+# The newest stable release on main that <commit> contains, when <commit> is on that release's line.
 root_of() {
-  local tag
+  local tag line
   if on_main "$1"; then
     return 0
   fi
   while read -r tag; do
     if on_main "${tag}"; then
-      echo "${tag}"
+      line="$(line_of "${tag}")"
+      if git rev-parse -q --verify "refs/remotes/origin/${line}" >/dev/null &&
+        git merge-base --is-ancestor "$1" "origin/${line}"; then
+        echo "${tag}"
+      fi
       return 0
     fi
   done < <(git tag --merged "$1" --list 'v*' --sort=-v:refname | stable_only)
@@ -67,7 +76,7 @@ line_of() {
 }
 
 accepts() {
-  local commit root line foreign
+  local commit root
   commit="$(git rev-parse --verify "$1^{commit}")"
   if on_main "${commit}"; then
     echo "${commit} is on main."
@@ -75,28 +84,28 @@ accepts() {
   fi
   root="$(root_of "${commit}")"
   if [[ -z "${root}" ]]; then
-    echo "::error::${commit} isn't on main or built on a stable release" >&2
+    echo "::error::${commit} isn't on main or the line of a stable release on main" >&2
     return 1
   fi
-  line="$(line_of "${root}")"
-  if ! git rev-parse -q --verify "refs/remotes/origin/${line}" >/dev/null ||
-    ! git merge-base --is-ancestor "${commit}" "origin/${line}"; then
-    echo "::error::${commit} isn't on main or ${line}" >&2
-    return 1
-  fi
-  foreign="$(
-    git log --format='%h%x1f%ae%x1f%ce%x1f%p' "${root}..${commit}" |
-      while IFS=$'\x1f' read -r sha author committer parents; do
+  echo "${commit} is on $(line_of "${root}"), built on ${root}."
+}
+
+automated() {
+  local since="$1" commit="$2" people
+  people="$(
+    git log --format='%ae%x1f%ce%x1f%p' "${since}..${commit}" |
+      while IFS=$'\x1f' read -r author committer parents; do
         if [[ "${parents}" == *" "* ]] || ! is_bot "${author}" || [[ "${committer}" != "${netspeedybot}" ]]; then
-          echo "${sha}"
+          echo x
         fi
-      done
+      done | wc -l | tr -d ' '
   )"
-  if [[ -n "${foreign}" ]]; then
-    echo "::error::${line} has commits since ${root} that the release automation didn't make: ${foreign//$'\n'/ }" >&2
-    return 1
+  if [[ "${people}" -eq 0 ]]; then
+    echo "automated_only=true"
+  else
+    echo "automated_only=false"
   fi
-  echo "${commit} is on ${line}, built on ${root}, with only automated updates since."
+  echo "human_commits=${people}"
 }
 
 current() {
@@ -178,6 +187,7 @@ highest() {
 case "${1:-}" in
 build) build "${2:-HEAD}" ;;
 accepts) accepts "${2:?${usage}}" ;;
+automated) automated "${2:?${usage}}" "${3:?${usage}}" ;;
 current) current "${2:?${usage}}" ;;
 root) root_of "$(git rev-parse --verify "${2:?${usage}}^{commit}")" ;;
 highest) highest "${2:?${usage}}" ;;

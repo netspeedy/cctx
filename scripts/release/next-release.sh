@@ -8,8 +8,9 @@
 # person's feat:, fix:, deps: or build: a minor one. When every such commit is
 # an automated update (the accounts automated-only.sh trusts), it's a patch,
 # numbered after every patch of that minor so far, release lines' included
-# (release-line.sh). Nothing else (docs:, ci:, chore:, test: and the rest)
-# needs a release.
+# (release-line.sh). On a release line everything is a patch, a person's fix
+# for a held update included. Nothing else (docs:, ci:, chore:, test: and the
+# rest) needs a release.
 #
 # When a release is required it also prints latest_candidate, the newest
 # candidate of next_tag after the latest stable tag that HEAD contains, and
@@ -92,6 +93,9 @@ if [ -n "${latest_tag}" ]; then
   bump_level="$(release_level "${latest_tag}..HEAD")"
 else
   bump_level="$(release_level HEAD)"
+fi
+if [ "${bump_level}" -gt 1 ] && [ -n "$(bash "${here}/release-line.sh" root HEAD 2>/dev/null)" ]; then
+  bump_level=1
 fi
 
 if [ -z "${latest_tag}" ]; then
