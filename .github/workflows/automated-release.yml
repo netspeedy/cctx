@@ -8,10 +8,11 @@ on:
       - completed
   workflow_dispatch:
 
-# One group per branch: GitHub keeps one pending run per group and cancels the older one, which
-# a newer run on the same branch always covers, but a line's run mustn't be lost to main's.
+# One group per event and branch: GitHub keeps one pending run per group and cancels the older
+# one, which a newer push to the same branch always covers, but a line's run mustn't be lost to
+# main's, nor a release run to a pull request's.
 concurrency:
-  group: automated-release-${{ github.event.workflow_run.head_branch || github.ref_name }}
+  group: automated-release-${{ github.event.workflow_run.event || github.event_name }}-${{ github.event.workflow_run.head_branch || github.ref_name }}
   cancel-in-progress: false
 
 permissions:
@@ -305,7 +306,7 @@ jobs:
     if: >-
       always() && github.event_name == 'workflow_run' &&
       (needs.tag.outputs.held != '' || needs.tag.outputs.line_outcome == 'failure' ||
-      (startsWith(github.event.workflow_run.head_branch, 'release/v') &&
+      (github.event.workflow_run.event == 'push' && startsWith(github.event.workflow_run.head_branch, 'release/v') &&
       (github.event.workflow_run.conclusion == 'failure' || needs.tag.result == 'failure')))
     runs-on: ubuntu-latest
     permissions:
