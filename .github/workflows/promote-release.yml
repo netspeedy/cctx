@@ -57,10 +57,7 @@ jobs:
             exit 1
           fi
           release_sha="$(git rev-parse "${PRERELEASE_TAG}^{commit}")"
-          if ! git merge-base --is-ancestor "${release_sha}" origin/main; then
-            echo "::error::${PRERELEASE_TAG} isn't on main"
-            exit 1
-          fi
+          bash scripts/release/release-line.sh accepts "${release_sha}"
           {
             echo "stable_tag=${stable_tag}"
             echo "release_sha=${release_sha}"

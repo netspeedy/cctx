@@ -8,8 +8,10 @@ on:
       - completed
   workflow_dispatch:
 
+# One group per branch: GitHub keeps one pending run per group and cancels the older one, which
+# a newer run on the same branch always covers, but a line's run mustn't be lost to main's.
 concurrency:
-  group: automated-release
+  group: automated-release-${{ github.event.workflow_run.head_branch || github.ref_name }}
   cancel-in-progress: false
 
 permissions:
@@ -27,10 +29,21 @@ jobs:
       github.event_name == 'workflow_dispatch' ||
       (github.event.workflow_run.conclusion == 'success' &&
       github.event.workflow_run.event == 'push' &&
-      github.event.workflow_run.head_branch == 'main')
+      (github.event.workflow_run.head_branch == 'main' ||
+      startsWith(github.event.workflow_run.head_branch, 'release/v')))
     runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: read
+      issues: write
+    outputs:
+      line: ${{ steps.line.outputs.line }}
+      held: ${{ steps.line.outputs.held }}
+      held_subject: ${{ steps.line.outputs.held_subject }}
+      line_outcome: ${{ steps.line.outcome }}
     env:
       RELEASE_SHA: ${{ github.event_name == 'workflow_dispatch' && github.sha || github.event.workflow_run.head_sha }}
+      IS_LINE: ${{ github.event_name == 'workflow_run' && startsWith(github.event.workflow_run.head_branch, 'release/v') }}
 
     steps:
       # A tag pushed with GITHUB_TOKEN starts no workflows, so tags need this token.
@@ -54,7 +67,7 @@ jobs:
             echo "Add a \`RELEASE_AUTOMATION_TOKEN\` secret with contents and workflows write access to create candidate and stable tags."
           } >> "${GITHUB_STEP_SUMMARY}"
 
-      - name: Check out the commit main passed at
+      - name: Check out the commit that passed
         if: steps.automation.outputs.enabled == 'true'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -62,17 +75,21 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
-      - name: Check it's on main
+      # On main, or on a release line holding only automated updates (release-line.sh).
+      - name: Check it can be released
+        id: releasable
         if: steps.automation.outputs.enabled == 'true'
         run: |
-          if ! git merge-base --is-ancestor "${RELEASE_SHA}" origin/main; then
-            echo "::error::${RELEASE_SHA} isn't on main"
-            exit 1
+          bash scripts/release/release-line.sh accepts "${RELEASE_SHA}"
+          if bash scripts/release/release-line.sh current "${RELEASE_SHA}"; then
+            echo "current=true" >> "${GITHUB_OUTPUT}"
+          else
+            echo "current=false" >> "${GITHUB_OUTPUT}"
           fi
 
       # A promotion may be about to tag the version this run would make a candidate of.
       - name: Wait for promotions in progress
-        if: steps.automation.outputs.enabled == 'true'
+        if: steps.releasable.outputs.current == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -81,7 +98,7 @@ jobs:
 
       - name: Skip if it already has a release tag
         id: existing
-        if: steps.automation.outputs.enabled == 'true'
+        if: steps.releasable.outputs.current == 'true'
         run: |
           existing_tag="$(git tag --points-at "${RELEASE_SHA}" --list 'v*' | head -n1 || true)"
           if [[ -n "${existing_tag}" ]]; then
@@ -116,6 +133,17 @@ jobs:
         env:
           PREVIOUS_TAG: ${{ steps.release.outputs.previous_tag }}
         run: bash scripts/release/automated-only.sh "${PREVIOUS_TAG}" "${RELEASE_SHA}" >> "${GITHUB_OUTPUT}"
+
+      # The bot updates waiting behind a person's change go out on the last stable release's line.
+      - name: Add the bot updates to the release line
+        id: line
+        if: env.IS_LINE != 'true' && steps.authors.outputs.automated_only == 'false'
+        continue-on-error: true
+        env:
+          RELEASE_AUTOMATION_TOKEN: ${{ secrets.RELEASE_AUTOMATION_TOKEN }}
+        run: |
+          LINE_REMOTE="https://x-access-token:${RELEASE_AUTOMATION_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" \
+            bash scripts/release/release-line.sh build "${RELEASE_SHA}" >> "${GITHUB_OUTPUT}"
 
       - name: Check the changelog has the release's entries
         if: steps.release.outputs.candidate_required == 'true'
@@ -202,9 +230,27 @@ jobs:
           bash scripts/release/wait-for-tag-workflow-runs.sh "${STABLE_TAG}" "${PROMOTE_SHA}" \
             release-assets.yml publish-homebrew-formula.yml
 
+      - name: Close the report of bot updates held on this line
+        if: env.IS_LINE == 'true' && steps.promote.outputs.ready == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          LINE: ${{ github.event.workflow_run.head_branch }}
+          STABLE_TAG: ${{ steps.promote.outputs.stable_tag }}
+        run: |
+          gh issue list --state open --search "in:title \"Bot updates are held on ${LINE}\"" --json number --jq '.[].number' |
+            while read -r number; do
+              gh issue close "${number}" --comment "Released as ${STABLE_TAG}."
+            done
+
       - name: Write the summary
         if: steps.automation.outputs.enabled == 'true'
         env:
+          CURRENT: ${{ steps.releasable.outputs.current }}
+          LINE: ${{ steps.line.outputs.line }}
+          LINE_PICKED: ${{ steps.line.outputs.picked }}
+          LINE_HELD_SUBJECT: ${{ steps.line.outputs.held_subject }}
+          AUTHORS_RAN: ${{ steps.authors.outcome }}
           EXISTING: ${{ steps.existing.outputs.release_required }}
           EXISTING_TAG: ${{ steps.existing.outputs.existing_tag }}
           REQUIRED: ${{ steps.release.outputs.release_required }}
@@ -219,6 +265,19 @@ jobs:
           STABLE_TAG: ${{ steps.promote.outputs.stable_tag }}
         run: |
           {
+            if [[ "${CURRENT}" == false ]]; then
+              printf "\`%s\`'s line is behind main's last stable release, so it releases nothing more.\n" "${RELEASE_SHA}"
+              exit 0
+            fi
+            if [[ "${AUTHORS_RAN}" == success && "${IS_LINE}" != true ]]; then
+              if [[ -n "${LINE_HELD_SUBJECT}" ]]; then
+                printf "\"%s\" doesn't apply to \`%s\`, so it and the bot updates after it wait.\n\n" "${LINE_HELD_SUBJECT}" "${LINE}"
+              elif [[ "${LINE_PICKED:-0}" -gt 0 ]]; then
+                printf "Added %s bot update(s) to \`%s\`, which releases them as a patch.\n\n" "${LINE_PICKED}" "${LINE}"
+              elif [[ -z "${LINE}" && "${AUTOMATED_ONLY}" == false ]]; then
+                printf "The last stable release predates release lines, so bot updates wait for this candidate.\n\n"
+              fi
+            fi
             if [[ "${EXISTING}" == false ]]; then
               printf "\`%s\` already has the release tag \`%s\`.\n" "${RELEASE_SHA}" "${EXISTING_TAG}"
               exit 0
@@ -238,3 +297,47 @@ jobs:
               printf "It has %s release-bearing change(s) that people merged, so promote it to \`%s\` with \`Promote Release Candidate\` when it's ready.\n" "${HUMAN_COMMITS}" "${NEXT_TAG}"
             fi
           } >> "${GITHUB_STEP_SUMMARY}"
+
+  # The run that made a line's commits, or tried to release them, can't say who should look.
+  alert:
+    name: Report bot updates held on a release line
+    needs: tag
+    if: >-
+      always() && github.event_name == 'workflow_run' &&
+      (needs.tag.outputs.held != '' || needs.tag.outputs.line_outcome == 'failure' ||
+      (startsWith(github.event.workflow_run.head_branch, 'release/v') &&
+      (github.event.workflow_run.conclusion == 'failure' || needs.tag.result == 'failure')))
+    runs-on: ubuntu-latest
+    permissions:
+      issues: write
+    steps:
+      - name: Open or add to the report
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          LINE: ${{ needs.tag.outputs.line || (startsWith(github.event.workflow_run.head_branch, 'release/v') && github.event.workflow_run.head_branch) || 'the release line' }}
+          LINE_OUTCOME: ${{ needs.tag.outputs.line_outcome }}
+          HELD: ${{ needs.tag.outputs.held }}
+          HELD_SUBJECT: ${{ needs.tag.outputs.held_subject }}
+          VALIDATION_URL: ${{ github.event.workflow_run.html_url }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          title="Bot updates are held on ${LINE}"
+          if [[ "${LINE_OUTCOME}" == failure ]]; then
+            body="Adding the bot updates to ${LINE} failed, so they aren't released. ${RUN_URL}"
+          elif [[ -n "${HELD}" ]]; then
+            body="\"${HELD_SUBJECT}\" (${HELD}) doesn't cherry-pick onto \`${LINE}\`, so it and the bot updates after it aren't released until someone resolves it or the waiting candidate on main is promoted. ${RUN_URL}"
+          else
+            body="A release from \`${LINE}\` failed, so its bot updates aren't released. Validation: ${VALIDATION_URL} Release run: ${RUN_URL}"
+          fi
+          number="$(gh issue list --state open --search "in:title \"${title}\"" --json number --jq '.[0].number // empty')"
+          if [[ -n "${number}" ]]; then
+            # A held commit holds every later run on main too; say so once.
+            reported="$(gh issue view "${number}" --json body,comments --jq '[.body, .comments[].body] | join("\n")')"
+            if [[ -n "${HELD}" ]] && grep -qF "${HELD}" <<<"${reported}"; then
+              exit 0
+            fi
+            gh issue comment "${number}" --body "${body}"
+          else
+            gh issue create --title "${title}" --body "${body}"
+          fi

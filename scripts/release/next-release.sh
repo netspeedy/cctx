@@ -1,11 +1,15 @@
 #!/usr/bin/env bash
 # Print the next stable release for HEAD, from the commits since the latest
-# stable tag, as key=value lines: release_required, previous_tag, next_tag,
-# bump and commit_count.
+# stable tag HEAD contains, as key=value lines: release_required, previous_tag,
+# next_tag, bump and commit_count.
 #
-# A breaking change (type!: or a BREAKING CHANGE: footer) makes it a major
-# release, feat: a minor one, and fix:, deps: or build: a patch. Nothing else
-# (docs:, ci:, chore:, test: and the rest) needs a release.
+# People move the minor and bots move the patch. A person's breaking change
+# (type!: or a BREAKING CHANGE: footer) makes it a major release, and a
+# person's feat:, fix:, deps: or build: a minor one. When every such commit is
+# an automated update (the accounts automated-only.sh trusts), it's a patch,
+# numbered after every patch of that minor so far, release lines' included
+# (release-line.sh). Nothing else (docs:, ci:, chore:, test: and the rest)
+# needs a release.
 #
 # When a release is required it also prints latest_candidate, the newest
 # candidate of next_tag after the latest stable tag that HEAD contains, and
@@ -17,8 +21,11 @@
 # Usage: bash scripts/release/next-release.sh
 set -euo pipefail
 
+here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+bots="$(sed -n 's/^[[:space:]]*automated\["\([^"]*\)"\] = 1$/\1/p' "${here}/automated-only.sh" | tr '\n' ' ')"
+
 latest_tag="$(
-  git for-each-ref --sort=-v:refname --format='%(refname:short)' refs/tags/v* \
+  git tag --merged HEAD --list 'v*' --sort=-v:refname \
     | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' \
     | head -n1 || true
 )"
@@ -43,10 +50,18 @@ fi
 # The highest bump the commits in a revision range call for: 3 major, 2 minor,
 # 1 patch, 0 none.
 release_level() {
-  git log --format='%s%n%b%x1e' "$1" | awk '
-    BEGIN { RS = "\036"; level = 0 }
+  git log --format='%ae%x1f%s%n%b%x1e' "$1" | awk -v bots="${bots}" '
+    BEGIN {
+      RS = "\036"; level = 0
+      count = split(bots, list, " ")
+      for (i = 1; i <= count; i++) automated[list[i]] = 1
+    }
     {
-      line_count = split($0, lines, /\n/)
+      sub(/^\n+/, "")
+      split($0, parts, "\037")
+      email = parts[1]
+      message = substr($0, length(email) + 2)
+      line_count = split(message, lines, /\n/)
       subject = ""
       for (i = 1; i <= line_count; i++) {
         if (lines[i] != "") {
@@ -55,24 +70,18 @@ release_level() {
         }
       }
 
-      if ($0 ~ /BREAKING CHANGE:/ || subject ~ /^[[:alnum:]][[:alnum:]-]*(\([^)]+\))?!: /) {
-        if (level < 3) {
-          level = 3
-        }
+      breaking = message ~ /BREAKING CHANGE:/ || subject ~ /^[[:alnum:]][[:alnum:]-]*(\([^)]+\))?!: /
+      if (!breaking && subject !~ /^(feat|fix|deps|build)(\([^)]+\))?: /) {
         next
       }
-
-      if (subject ~ /^feat(\([^)]+\))?: /) {
-        if (level < 2) {
-          level = 2
-        }
-        next
-      }
-
-      if (subject ~ /^(fix|deps|build)(\([^)]+\))?: /) {
+      if (email in automated) {
         if (level < 1) {
           level = 1
         }
+      } else if (breaking) {
+        level = 3
+      } else if (level < 2) {
+        level = 2
       }
     }
     END { print level }
@@ -129,6 +138,11 @@ else
       bump="minor"
       ;;
     1)
+      patch="$(
+        git tag --list "v${major}.${minor}.*" \
+          | sed -nE "s/^v${major}\.${minor}\.([0-9]+)$/\1/p" \
+          | sort -n | tail -n1
+      )"
       patch="$((patch + 1))"
       bump="patch"
       ;;
