@@ -16,6 +16,11 @@ case "${1} ${2}" in
     }'
     ;;
   "api repos/${GH_REPO}/pulls/7")
+    if [[ -e "${MOCK_MERGES}.refused" && -n "${MOCK_PR_AFTER:-}" ]]; then
+      head -n1 "${MOCK_PR_AFTER}"
+      sed -i.bak 1d "${MOCK_PR_AFTER}"
+      exit 0
+    fi
     jq -n --arg head "${MOCK_PR_HEAD}" --arg base "${MOCK_PR_BASE}" --arg repo "${GH_REPO}" \
       --arg user "${MOCK_PR_USER}" --arg branch "${MOCK_PR_BRANCH:-dependabot/go_modules/example}" \
       --arg title "${MOCK_PR_TITLE:-deps: update example}" '{
@@ -25,6 +30,9 @@ case "${1} ${2}" in
     }'
     ;;
   "api repos/${GH_REPO}/git/ref/heads/main")
+    if [[ -e "${MOCK_MERGES}.refused" && -n "${MOCK_MAIN_AFTER:-}" ]]; then
+      MOCK_MAIN_SHA="${MOCK_MAIN_AFTER}"
+    fi
     if [[ "${3:-}" == --jq ]]; then
       printf '%s\n' "${MOCK_MAIN_SHA}"
     else
@@ -56,6 +64,15 @@ case "${1} ${2}" in
     ;;
   'pr merge')
     printf 'merge as %s: %s\n' "${GH_TOKEN}" "$*" >>"${MOCK_MERGES}"
+    if [[ -n "${MOCK_MERGE_RESULTS:-}" ]]; then
+      result="$(head -n1 "${MOCK_MERGE_RESULTS}")"
+      sed -i.bak 1d "${MOCK_MERGE_RESULTS}"
+      if [[ "${result}" != ok ]]; then
+        : >"${MOCK_MERGES}.refused"
+        echo "${result}" >&2
+        exit 1
+      fi
+    fi
     ;;
   *)
     printf 'unexpected gh command: %s\n' "$*" >&2
@@ -64,6 +81,8 @@ case "${1} ${2}" in
 esac
 MOCK
 chmod +x "${tmp}/bin/gh"
+printf '#!/bin/sh\n' >"${tmp}/bin/sleep"
+chmod +x "${tmp}/bin/sleep"
 
 head_sha=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
 base_sha=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
@@ -151,5 +170,52 @@ MOCK_PR_USER=netspeedybot MOCK_PR_BRANCH=feature/automation/something AUTOMATION
   bash "${script}" >"${tmp}/output"
 grep -q 'no longer the current automated update' "${tmp}/output"
 test ! -s "${tmp}/merges"
+
+# GitHub refuses a merge while it recomputes mergeability after another merge moves main, so the
+# script reads the pull request back and retries, defers or fails.
+refused() {
+  rm -f "${tmp}/merges.refused"
+  printf '%s\n' "$@" >"${tmp}/results"
+}
+after() {
+  jq -nc --arg state "$1" --argjson merged "$2" --argjson mergeable "$3" --arg head "${head_sha}" \
+    '{state: $state, merged: $merged, mergeable: $mergeable, mergeable_state: "clean", head: {sha: $head}}'
+}
+race='GraphQL: Base branch was modified. Review and try the merge again. (mergePullRequest)'
+denied='GraphQL: Resource not accessible by personal access token (mergePullRequest)'
+export MOCK_MERGE_RESULTS="${tmp}/results" MOCK_PR_AFTER="${tmp}/after"
+
+refused "${race}" ok
+after open false true >"${tmp}/after"
+AUTOMATION_AUTOMERGE_TOKEN=automerge-token bash "${script}" >"${tmp}/output"
+test "$(grep -c '^merge as' "${tmp}/merges")" = 2
+grep -q '^#7 merged\.$' "${tmp}/output"
+: >"${tmp}/merges"
+
+refused "${race}"
+after closed true null >"${tmp}/after"
+AUTOMATION_AUTOMERGE_TOKEN=automerge-token bash "${script}" >"${tmp}/output"
+grep -q '^#7 merged: The pull request is merged\. GitHub said: GraphQL: Base branch was modified' "${tmp}/output"
+: >"${tmp}/merges"
+
+refused "${race}"
+after open false true >"${tmp}/after"
+MOCK_MAIN_AFTER=cccccccccccccccccccccccccccccccccccccccc AUTOMATION_AUTOMERGE_TOKEN=automerge-token \
+  bash "${script}" >"${tmp}/output"
+grep -q '^#7 deferred: Main moved since CI tested it\.' "${tmp}/output"
+grep -q '^refresh as automerge-token' "${tmp}/merges"
+: >"${tmp}/merges"
+
+refused "${denied}" "${denied}"
+{ after open false true; after open false true; } >"${tmp}/after"
+if AUTOMATION_AUTOMERGE_TOKEN=automerge-token bash "${script}" >"${tmp}/output"; then
+  echo 'a merge GitHub refused twice passed' >&2
+  exit 1
+fi
+grep -q '^::error::#7 failed: GitHub refused it twice' "${tmp}/output"
+grep -q 'Resource not accessible' "${tmp}/output"
+: >"${tmp}/merges"
+rm -f "${tmp}/merges.refused"
+unset MOCK_MERGE_RESULTS MOCK_PR_AFTER
 
 echo 'automated update merge guards: passed'
