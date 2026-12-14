@@ -75,7 +75,20 @@ Test where a mistake would be silent, costly or likely to come back: path handli
 - The mark, the README banner, the GitHub social card (`assets/cctx-social-card.png`), the site's share card (`website/public/og-image.png` and `.svg`), the favicons, the Apple touch icon and `website/src/assets/mark.svg` all come from `scripts/readme/build_readme_hero.py`. Change the generator, never the files, and rebuild with `make readme-hero`. It needs `uv` and Chrome or Chromium, and the first run downloads the pinned fonts. The build reads the banner's commands, prompt segment, switch message and profile folder from the code and stops if they no longer match, so rerun it after changing any of those. `--check` prints the layout's clearances without writing anything.
 - The recording in the README's Try it, `assets/cctx-try-it.svg`, and its copy for the install guide, `website/src/assets/try-it.svg`, come from `scripts/readme/build_try_it.py`, which `make readme-hero` runs after the banner. It builds cctx from the checkout and runs `COMMANDS` through the zsh integration in a pseudo-terminal with a throwaway home folder, so it needs Go and zsh as well. It stops if the README's Try it block lists different commands. Rerun it after changing anything those commands print, the prompt segment or the colours, and keep the generated files out of hand edits like the banner.
 - GitHub has no API for social previews, so whenever `assets/cctx-social-card.png` changes the owner uploads it by hand under Settings → General → Social preview.
-- When a new release line starts, build the old line's docs from the last commit before it with `SITE_ARCHIVE=vX.Y make website-build`, check them with `SITE_ARCHIVE=vX.Y make website-check`, then pack the contents of `website/dist` as `cctx-docs-vX.Y.tar.gz` and attach it to that line's last release. Deploy Pages Site publishes every archive it finds under `/cctx/vX.Y/`.
+- Each minor line keeps its own docs. When a new line's first stable release (`vX.Y.0`) is published, Release Assets archives the line it replaces. `scripts/release/docs-archive-commit.sh` names that line's last stable release, which can be a patch on `release/vX.Y`, and the commit its docs end at: the last one on `main` before the first commit that moved the minor or major, by the rule `next-release.sh` uses (`scripts/release/release-level.sh`). The job builds and checks that commit with `SITE_ARCHIVE` set to the old line and attaches `website/dist`, packed as `cctx-docs-vX.Y.tar.gz`, to the line's last release. Deploy Pages Site publishes every archive it finds under `/cctx/vX.Y/`. A failed archive doesn't fail the release: its job fails on its own and warns, and the old line is missing from the site until its archive is attached.
+- To archive a line by hand, for example v0.4 once v0.5.0 is out, take the release and commit the script prints. The metadata file makes the pages name the line's last release; without it they'd name the newest tag the commit contains.
+
+  ```bash
+  git fetch --tags origin
+  bash scripts/release/docs-archive-commit.sh v0.5.0   # line=, release= and commit=
+  git switch --detach <commit>
+  gh api repos/netspeedy/cctx/releases/tags/<release> --jq '{latest_release: {tag_name, html_url}}' > /tmp/v0.4.json
+  make website-install
+  SITE_ARCHIVE=v0.4 SITE_METADATA_FILE=/tmp/v0.4.json make website-build website-check
+  tar -C website/dist -czf cctx-docs-v0.4.tar.gz .
+  gh release upload <release> cctx-docs-v0.4.tar.gz --clobber
+  gh workflow run deploy-pages-site.yml
+  ```
 - Deploy Pages Site runs on every push to `main`, when a release is published and after each Release Assets run. It builds the latest line, unpacks the archived lines into it, runs `make website-check` over the result and deploys it. CI builds the site on the newest Node 26 release (`check-latest` in setup-node). Dependabot checks the site's npm dependencies daily and titles its pull requests `chore:`.
 
 ## Git and pull requests
