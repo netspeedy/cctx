@@ -15,6 +15,7 @@ concurrency:
 permissions:
   actions: read
   contents: read
+  issues: write
 
 defaults:
   run:
@@ -97,6 +98,24 @@ jobs:
         run: |
           bash scripts/release/wait-for-tag-workflow-runs.sh "${STABLE_TAG}" "${RELEASE_SHA}" \
             release-assets.yml publish-homebrew-formula.yml
+
+      # A line's patch releases what its line held; a release from main includes every older line's.
+      - name: Close the reports of bot updates it releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_SHA: ${{ steps.promote.outputs.release_sha }}
+          STABLE_TAG: ${{ steps.promote.outputs.stable_tag }}
+        run: |
+          root="$(bash scripts/release/release-line.sh root "${RELEASE_SHA}")"
+          gh issue list --state open --search 'in:title "Bot updates are held on"' --json number,title \
+            --jq '.[] | "\(.number) \(.title)"' |
+            while read -r number title; do
+              if [[ -n "${root}" && "${title#Bot updates are held on }" != "release/${root%.*}" ]]; then
+                continue
+              fi
+              gh issue close "${number}" --comment "Released in ${STABLE_TAG}."
+            done
 
       - name: Write the summary
         env:
