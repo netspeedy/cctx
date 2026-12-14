@@ -41,7 +41,15 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 0
           ref: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_sha || github.sha }}
+
+      # A release line's patch is older than main, so its docs would take the site backwards.
+      - name: Build from main for a release line's patch
+        run: |
+          if ! git merge-base --is-ancestor HEAD origin/main; then
+            git checkout -q origin/main
+          fi
 
       - name: Configure GitHub Pages
         uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6.0.0

@@ -31,7 +31,12 @@ fi
 
 work="$(mktemp -d)"
 trap 'rm -rf "${work}"' EXIT
-git show "${commit}:CHANGELOG.md" | awk '/^## / { found = $0 == "## Unreleased"; next } found' >"${work}/released"
+# A release line's commit isn't on main, and its Unreleased is the release it's built on.
+if git merge-base --is-ancestor "${commit}" HEAD; then
+  git show "${commit}:CHANGELOG.md" | awk '/^## / { found = $0 == "## Unreleased"; next } found' >"${work}/released"
+else
+  : >"${work}/released"
+fi
 
 awk -v version="${version}" -v date="${date}" -v released="${work}/released" '
   function flush_section() {
