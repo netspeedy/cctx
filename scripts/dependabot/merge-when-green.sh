@@ -37,34 +37,19 @@ if ! jq -e --arg repo "${GH_REPO}" --arg head "${RUN_HEAD_SHA}" --arg base "${RU
 fi
 author="$(jq -r '.user.login' <<<"${pr}")"
 
-# A pull request CI tested against an older main is never merged. Dependabot
-# rebases only when its update conflicts, so without asking, it would wait for
-# a fresh run forever. It takes commands only from accounts that can write to
-# the repository, which GITHUB_TOKEN's bot can't do.
-ask_for_rebase() {
+# A pull request CI tested against an older main is never merged, so a stale Dependabot branch gets
+# main merged into it (refresh-from-main.sh) and runs CI again.
+bring_up_to_date() {
   if [[ "${author}" != 'dependabot[bot]' ]]; then
     echo 'Main moved since CI tested this pull request; the next run of the workflow that opened it brings it up to date.'
     return
   fi
-  if [[ -z "${AUTOMATION_AUTOMERGE_TOKEN:-}" ]]; then
-    echo '::warning::Main moved since CI tested this pull request, and without AUTOMATION_AUTOMERGE_TOKEN Dependabot cannot be asked to rebase it.'
-    return
-  fi
-  local tested_at asked_at
-  tested_at="$(gh api "repos/${GH_REPO}/commits/${RUN_HEAD_SHA}" --jq '.commit.committer.date')"
-  asked_at="$(gh api "repos/${GH_REPO}/issues/${PR_NUMBER}/comments" --paginate \
-    --jq '[.[] | select(.body == "@dependabot rebase") | .created_at] | last // ""')"
-  if [[ -n "${asked_at}" && "${asked_at}" > "${tested_at}" ]]; then
-    echo 'Main moved since CI tested this pull request; a rebase is already requested.'
-    return
-  fi
-  GH_TOKEN="${AUTOMATION_AUTOMERGE_TOKEN}" gh pr comment "${PR_NUMBER}" -R "${GH_REPO}" --body '@dependabot rebase'
-  echo 'Main moved since CI tested this pull request; asked Dependabot to rebase it.'
+  bash "$(dirname "${BASH_SOURCE[0]}")/refresh-from-main.sh" "$(jq -r '.head.ref' <<<"${pr}")"
 }
 
 main_sha="$(gh api "repos/${GH_REPO}/git/ref/heads/main" --jq '.object.sha')"
 if [[ "${main_sha}" != "${RUN_BASE_SHA}" ]]; then
-  ask_for_rebase
+  bring_up_to_date
   exit 0
 fi
 
@@ -91,7 +76,7 @@ fi
 
 current_main="$(gh api "repos/${GH_REPO}/git/ref/heads/main" --jq '.object.sha')"
 if [[ "${current_main}" != "${RUN_BASE_SHA}" ]]; then
-  ask_for_rebase
+  bring_up_to_date
   exit 0
 fi
 
