@@ -4,6 +4,8 @@ All notable changes to cctx are recorded here. The format follows [Keep a Change
 
 ## Unreleased
 
+## [0.4.2] - 2026-12-14
+
 ### Security
 
 - cctx is built with Go 1.27.5, the toolchain go.mod names. Releases up to 0.4.1 were built with Go 1.27.0 and missed the fixes Go has shipped since, including [GO-2026-7038](https://pkg.go.dev/vuln/GO-2026-7038).
