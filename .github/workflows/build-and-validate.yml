@@ -16,9 +16,6 @@ concurrency:
   group: build-and-validate-${{ github.ref }}
   cancel-in-progress: true
 
-env:
-  GOTOOLCHAIN: local
-
 defaults:
   run:
     shell: bash
