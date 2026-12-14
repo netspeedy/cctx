@@ -105,6 +105,92 @@ fi
 
 # A squash merge is authored by whoever opened the pull request, which the
 # bots-only release check matches.
-gh pr merge "${PR_NUMBER}" -R "${GH_REPO}" --squash --delete-branch \
-  --match-head-commit "${RUN_HEAD_SHA}" --subject "${title}" \
-  --body "${proposer} proposed this update. All pull request checks passed against main at ${RUN_BASE_SHA}."
+
+merge_args=("${PR_NUMBER}" -R "${GH_REPO}" --squash --delete-branch
+  --match-head-commit "${RUN_HEAD_SHA}" --subject "${title}"
+  --body "${proposer} proposed this update. All pull request checks passed against main at ${RUN_BASE_SHA}.")
+
+# On a refusal, logs what GitHub said and keeps it in merge_output.
+merge_once() {
+  if merge_output="$(gh pr merge "${merge_args[@]}" 2>&1)"; then
+    echo "#${PR_NUMBER} merged."
+    return 0
+  fi
+  printf 'GitHub refused to merge #%s:\n%s\n' "${PR_NUMBER}" "$(printf '%s\n' "${merge_output}" | sed 's/^/  /')"
+  return 1
+}
+
+# GitHub refuses a merge while it recomputes mergeability after another one moves main, so a
+# refusal is judged by the pull request's state once that has settled.
+classify_refusal() {
+  local view='' state merged mergeable mergeable_state head current
+  for _ in 1 2 3 4 5 6; do
+    sleep 5
+    if ! view="$(gh api "repos/${GH_REPO}/pulls/${PR_NUMBER}" 2>&1)"; then
+      printf 'Could not read #%s back: %s\n' "${PR_NUMBER}" "$(printf '%s' "${view}" | tail -n1)"
+      view=''
+    elif jq -e '.state != "open" or .mergeable != null' >/dev/null 2>&1 <<<"${view}"; then
+      break
+    fi
+  done
+  if ! jq -e . >/dev/null 2>&1 <<<"${view}"; then
+    view='{}'
+  fi
+  state="$(jq -r '.state // "unreadable"' <<<"${view}")"
+  merged="$(jq -r '.merged // false' <<<"${view}")"
+  mergeable="$(jq -r 'if .mergeable == null then "unknown" else .mergeable end' <<<"${view}")"
+  mergeable_state="$(jq -r '.mergeable_state // "unknown"' <<<"${view}")"
+  head="$(jq -r '.head.sha // ""' <<<"${view}")"
+  current="$(gh api "repos/${GH_REPO}/git/ref/heads/main" --jq '.object.sha' 2>/dev/null)" || current=''
+
+  if [[ "${merged}" == true ]]; then
+    refusal=merged
+    refusal_reason='The pull request is merged.'
+  elif [[ "${state}" == open && "${head}" != "${RUN_HEAD_SHA}" ]]; then
+    refusal=deferred
+    refusal_reason='Its head moved after CI; the run for the new head merges it.'
+  elif [[ "${state}" == open && -n "${current}" && "${current}" != "${RUN_BASE_SHA}" ]]; then
+    refusal=stale
+    refusal_reason='Main moved since CI tested it.'
+  elif [[ "${state}" == open && ( "${mergeable}" == false || "${mergeable_state}" == dirty || "${mergeable_state}" == behind ) ]]; then
+    refusal=stale
+    refusal_reason='It needs main merged in.'
+  elif [[ "${state}" == open && "${mergeable}" == true ]]; then
+    refusal=retry
+    refusal_reason=''
+  else
+    refusal=failed
+    refusal_reason="The pull request is ${state} (mergeable ${mergeable}, ${mergeable_state})."
+  fi
+}
+
+if merge_once; then
+  exit 0
+fi
+
+classify_refusal
+if [[ "${refusal}" == retry ]]; then
+  if merge_once; then
+    exit 0
+  fi
+  classify_refusal
+  if [[ "${refusal}" == retry ]]; then
+    refusal=failed
+    refusal_reason='GitHub refused it twice while it was open and mergeable at the tested head.'
+  fi
+fi
+
+said="GitHub said: $(printf '%s' "${merge_output}" | tail -n1)"
+case "${refusal}" in
+  merged | deferred)
+    echo "#${PR_NUMBER} ${refusal}: ${refusal_reason} ${said}"
+    ;;
+  stale)
+    echo "#${PR_NUMBER} deferred: ${refusal_reason} ${said}"
+    bring_up_to_date
+    ;;
+  *)
+    echo "::error::#${PR_NUMBER} failed: $(printf '%s %s' "${refusal_reason}" "${said}" | sed 's/%/%25/g')"
+    exit 1
+    ;;
+esac
