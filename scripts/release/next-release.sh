@@ -23,7 +23,6 @@
 set -euo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-bots="$(sed -n 's/^[[:space:]]*automated\["\([^"]*\)"\] = 1$/\1/p' "${here}/automated-only.sh" | tr '\n' ' ')"
 
 latest_tag="$(
   git tag --merged HEAD --list 'v*' --sort=-v:refname \
@@ -48,45 +47,8 @@ EOF
   exit 0
 fi
 
-# The highest bump the commits in a revision range call for: 3 major, 2 minor,
-# 1 patch, 0 none.
 release_level() {
-  git log --format='%ae%x1f%s%n%b%x1e' "$1" | awk -v bots="${bots}" '
-    BEGIN {
-      RS = "\036"; level = 0
-      count = split(bots, list, " ")
-      for (i = 1; i <= count; i++) automated[list[i]] = 1
-    }
-    {
-      sub(/^\n+/, "")
-      split($0, parts, "\037")
-      email = parts[1]
-      message = substr($0, length(email) + 2)
-      line_count = split(message, lines, /\n/)
-      subject = ""
-      for (i = 1; i <= line_count; i++) {
-        if (lines[i] != "") {
-          subject = lines[i]
-          break
-        }
-      }
-
-      breaking = message ~ /BREAKING CHANGE:/ || subject ~ /^[[:alnum:]][[:alnum:]-]*(\([^)]+\))?!: /
-      if (!breaking && subject !~ /^(feat|fix|deps|build)(\([^)]+\))?: /) {
-        next
-      }
-      if (email in automated) {
-        if (level < 1) {
-          level = 1
-        }
-      } else if (breaking) {
-        level = 3
-      } else if (level < 2) {
-        level = 2
-      }
-    }
-    END { print level }
-  '
+  bash "${here}/release-level.sh" "$1"
 }
 
 if [ -n "${latest_tag}" ]; then

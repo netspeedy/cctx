@@ -159,3 +159,109 @@ jobs:
           else
             gh release create "${RELEASE_REF}" --verify-tag "${flags[@]}" "${assets[@]}"
           fi
+
+  # Promotion waits on this run, so a failed docs archive warns instead of failing it.
+  docs-archive:
+    name: Build the outgoing line's docs archive
+    needs: publish
+    if: >-
+      endsWith(inputs.release_ref || github.ref_name, '.0') &&
+      !contains(inputs.release_ref || github.ref_name, '-')
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    outputs:
+      built: ${{ steps.build.outputs.built }}
+      release: ${{ steps.line.outputs.release }}
+      asset: ${{ steps.line.outputs.asset }}
+
+    steps:
+      - name: Check out the tag
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ env.CHECKOUT_REF }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Check out the outgoing line's last docs
+        id: line
+        run: |
+          found="$(bash scripts/release/docs-archive-commit.sh "${RELEASE_REF}")"
+          line="$(sed -n 's/^line=//p' <<<"${found}")"
+          release="$(sed -n 's/^release=//p' <<<"${found}")"
+          commit="$(sed -n 's/^commit=//p' <<<"${found}")"
+          git checkout -q --detach "${commit}"
+          {
+            printf '%s\n' "${found}"
+            echo "asset=cctx-docs-${line}.tar.gz"
+          } >> "${GITHUB_OUTPUT}"
+          printf "Building the %s docs from \`%s\` for \`%s\`.\n" "${line}" "${commit}" "${release}" >> "${GITHUB_STEP_SUMMARY}"
+
+      - name: Set up Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+          check-latest: true
+          cache: npm
+          cache-dependency-path: website/package-lock.json
+
+      - name: Build and check the archived docs
+        id: build
+        env:
+          GH_TOKEN: ${{ github.token }}
+          LINE: ${{ steps.line.outputs.line }}
+          RELEASE: ${{ steps.line.outputs.release }}
+          ASSET: ${{ steps.line.outputs.asset }}
+        run: |
+          # The pages name the line's last release, as they did while it was the latest.
+          gh api "repos/${GITHUB_REPOSITORY}/releases/tags/${RELEASE}" \
+            --jq '{latest_release: {tag_name, html_url}}' > "${RUNNER_TEMP}/archive-metadata.json"
+          make website-install
+          SITE_ARCHIVE="${LINE}" SITE_METADATA_FILE="${RUNNER_TEMP}/archive-metadata.json" \
+            make website-build website-check
+          tar -C website/dist -czf "${RUNNER_TEMP}/${ASSET}" .
+          echo "built=true" >> "${GITHUB_OUTPUT}"
+
+      - name: Upload the archive
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: docs-archive
+          path: ${{ runner.temp }}/${{ steps.line.outputs.asset }}
+          if-no-files-found: error
+
+      - name: Report a failed archive
+        if: failure()
+        run: |
+          echo "::warning::The outgoing line's docs weren't archived, so the site doesn't list that line. AGENTS.md has the steps to archive it by hand."
+          echo "The docs archive failed; see the step log. AGENTS.md has the steps to archive it by hand." >> "${GITHUB_STEP_SUMMARY}"
+
+  publish-docs-archive:
+    name: Attach the docs archive to the line's last release
+    needs: docs-archive
+    if: needs.docs-archive.outputs.built == 'true'
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    permissions:
+      contents: write
+
+    steps:
+      - name: Download the archive
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: docs-archive
+
+      - name: Attach it to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE: ${{ needs.docs-archive.outputs.release }}
+          ASSET: ${{ needs.docs-archive.outputs.asset }}
+        run: |
+          gh release upload "${RELEASE}" "${ASSET}" --clobber
+          printf "Attached \`%s\` to \`%s\`.\n" "${ASSET}" "${RELEASE}" >> "${GITHUB_STEP_SUMMARY}"
+
+      - name: Report a failed upload
+        if: failure()
+        env:
+          RELEASE: ${{ needs.docs-archive.outputs.release }}
+        run: |
+          echo "::warning::The docs archive wasn't attached to ${RELEASE}, so the site doesn't list that line. AGENTS.md has the steps to attach it by hand."
