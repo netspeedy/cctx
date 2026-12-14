@@ -35,14 +35,21 @@ case "${1} ${2}" in
     jq -n --arg bucket "${MOCK_CHECK_BUCKET}" --arg gate "${MOCK_GATE:-All checks}" \
       '[{name: $gate, bucket: $bucket}, {name: "Go", bucket: $bucket}, {name: "Changelog", bucket: "skipping"}]'
     ;;
-  "api repos/${GH_REPO}/commits/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
-    printf '%s\n' 2026-11-14T04:10:00Z
+  'api -X')
+    if [[ -n "${MOCK_CONFLICT:-}" ]]; then
+      echo 'gh: Merge conflict (HTTP 409)' >&2
+      exit 1
+    fi
+    printf 'refresh as %s: %s\n' "${GH_TOKEN}" "$*" >>"${MOCK_MERGES}"
     ;;
-  "api repos/${GH_REPO}/issues/7/comments")
-    printf '%s\n' "${MOCK_ASKED_AT:-}"
+  "api repos/${GH_REPO}/pulls?state=open&per_page=100")
+    printf '7\tdependabot/go_modules/example\t%s\n8\tdependabot/npm/current\tcurrent\n' "${MOCK_PR_HEAD}"
     ;;
-  'pr comment')
-    printf 'comment as %s: %s\n' "${GH_TOKEN}" "$*" >>"${MOCK_MERGES}"
+  "api repos/${GH_REPO}/compare/${MOCK_PR_HEAD}...${MOCK_MAIN_SHA}")
+    echo ahead
+    ;;
+  "api repos/${GH_REPO}/compare/current...${MOCK_MAIN_SHA}")
+    echo identical
     ;;
   'pr review')
     printf 'review as %s\n' "${GH_TOKEN}" >>"${MOCK_MERGES}"
@@ -83,23 +90,27 @@ if grep -q 'is not set' "${tmp}/output"; then echo 'warned with the automerge to
 
 : >"${tmp}/merges"
 MOCK_MAIN_SHA=cccccccccccccccccccccccccccccccccccccccc bash "${script}" >"${tmp}/output"
-grep -q 'without AUTOMATION_AUTOMERGE_TOKEN Dependabot cannot be asked' "${tmp}/output"
+grep -q "without AUTOMATION_AUTOMERGE_TOKEN it can't be brought up to date" "${tmp}/output"
 test ! -s "${tmp}/merges"
 
+refresh="refresh as automerge-token: api -X POST repos/${GH_REPO}/merges -f base=dependabot/go_modules/example -f head=main"
+refresh="${refresh} -f commit_message=Merge main into dependabot/go_modules/example [dependabot skip]"
 MOCK_MAIN_SHA=cccccccccccccccccccccccccccccccccccccccc AUTOMATION_AUTOMERGE_TOKEN=automerge-token \
   bash "${script}" >"${tmp}/output"
-grep -q 'asked Dependabot to rebase it' "${tmp}/output"
-test "$(cat "${tmp}/merges")" = "comment as automerge-token: pr comment 7 -R ${GH_REPO} --body @dependabot rebase"
-
+grep -q 'Merged main into dependabot/go_modules/example' "${tmp}/output"
+test "$(cat "${tmp}/merges")" = "${refresh}"
 : >"${tmp}/merges"
-MOCK_MAIN_SHA=cccccccccccccccccccccccccccccccccccccccc AUTOMATION_AUTOMERGE_TOKEN=automerge-token \
-  MOCK_ASKED_AT=2026-11-14T05:00:00Z bash "${script}" >"${tmp}/output"
-grep -q 'a rebase is already requested' "${tmp}/output"
+
+MOCK_MAIN_SHA=cccccccccccccccccccccccccccccccccccccccc AUTOMATION_AUTOMERGE_TOKEN=automerge-token MOCK_CONFLICT=1 \
+  bash "${script}" >"${tmp}/output"
+grep -q 'Dependabot rebases a conflicting update itself' "${tmp}/output"
 test ! -s "${tmp}/merges"
 
+# The daily sweep refreshes only the pull requests behind main.
 MOCK_MAIN_SHA=cccccccccccccccccccccccccccccccccccccccc AUTOMATION_AUTOMERGE_TOKEN=automerge-token \
-  MOCK_ASKED_AT=2026-11-13T05:00:00Z bash "${script}" >"${tmp}/output"
-grep -q 'asked Dependabot to rebase it' "${tmp}/output"
+  bash "$(dirname "${BASH_SOURCE[0]}")/refresh-stale.sh" >"${tmp}/output"
+grep -q '^#8 is up to date with main' "${tmp}/output"
+test "$(cat "${tmp}/merges")" = "${refresh}"
 : >"${tmp}/merges"
 
 MOCK_PR_USER=someone bash "${script}" >"${tmp}/output"
