@@ -42,16 +42,13 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
-      - name: Check it's a release tag on main
+      - name: Check it's a release tag that can be released
         run: |
           if [[ ! "${RELEASE_REF}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-rc\.[0-9]+)?$ ]]; then
             echo "::error::${RELEASE_REF} isn't vX.Y.Z or vX.Y.Z-rc.N"
             exit 1
           fi
-          if ! git merge-base --is-ancestor HEAD origin/main; then
-            echo "::error::${RELEASE_REF} isn't on main"
-            exit 1
-          fi
+          bash scripts/release/release-line.sh accepts HEAD
 
   binaries:
     name: Build ${{ matrix.asset }}
@@ -126,6 +123,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ env.CHECKOUT_REF }}
+          fetch-depth: 0
           persist-credentials: false
 
       - name: Download the tarballs
@@ -149,8 +147,10 @@ jobs:
           flags=(--title "${RELEASE_REF}" --notes-file "${RUNNER_TEMP}/notes.md")
           if [[ "${RELEASE_REF}" == *-rc.* ]]; then
             flags+=(--prerelease)
-          else
+          elif bash scripts/release/release-line.sh highest "${RELEASE_REF}"; then
             flags+=(--latest)
+          else
+            flags+=(--latest=false)
           fi
           assets=(dist/*.tar.gz dist/SHA256SUMS)
           if gh release view "${RELEASE_REF}" >/dev/null 2>&1; then
