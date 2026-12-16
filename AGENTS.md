@@ -28,6 +28,8 @@ make build          # dist/cctx
 make install        # the binary, into GOBIN or ~/go/bin
 ```
 
+In CI, `make shellcheck` and the toolchain refresh's shellcheck lookup reach Docker Hub through mirror.gcr.io, because Docker Hub refuses GitHub's runners often enough to break them. The "Use the Docker Hub mirror" step points dockerd at `DOCKER_HUB_MIRROR`, set in the workflow's `env`, and logs out of Docker Hub; the refresh also gives its Buildx builder the step's `buildkitd-config`, since `docker buildx imagetools` only follows a mirror through a builder. Anything the mirror can't serve still comes from Docker Hub, and an empty `DOCKER_HUB_MIRROR` turns the step off. Copy the step unchanged into any new job that pulls from Docker Hub.
+
 The documentation site in `website/` has its own targets, which need Node and run `npm` there. `make website-check` reads the build, so run it after `make website-build`.
 
 ```bash
