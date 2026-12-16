@@ -33,6 +33,10 @@ jobs:
       (github.event.workflow_run.head_branch == 'main' ||
       startsWith(github.event.workflow_run.head_branch, 'release/v')))
     runs-on: ubuntu-latest
+    # The release Environment holds the release token, and only main and v* tags may use it.
+    environment:
+      name: release
+      deployment: false
     permissions:
       actions: read
       contents: read
@@ -47,6 +51,16 @@ jobs:
       IS_LINE: ${{ github.event_name == 'workflow_run' && startsWith(github.event.workflow_run.head_branch, 'release/v') }}
 
     steps:
+      # Only the Environment holds RELEASE_ENV_PROBE, so an empty one means its secrets aren't arriving.
+      - name: Check the release Environment's secrets arrive
+        env:
+          RELEASE_ENV_PROBE: ${{ secrets.RELEASE_ENV_PROBE }}
+        run: |
+          if [ -z "${RELEASE_ENV_PROBE}" ]; then
+            echo "::error::RELEASE_ENV_PROBE is empty: this job gets no secrets from the release Environment"
+            exit 1
+          fi
+
       # A tag pushed with GITHUB_TOKEN starts no workflows, so tags need this token.
       - name: Check the release automation token
         id: automation
