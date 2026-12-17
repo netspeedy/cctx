@@ -5,6 +5,9 @@ here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 tmp="$(mktemp -d)"
 trap 'rm -rf "${tmp}"' EXIT
 export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
+mkdir "${tmp}/bin"
+install -m 755 "${here}/fake-gh.sh" "${tmp}/bin/gh"
+export PATH="${tmp}/bin:${PATH}" FAKE_GITHUB="${tmp}/origin.git" GITHUB_REPOSITORY=netspeedy/example
 git init -q --bare -b main "${tmp}/origin.git"
 git clone -q "${tmp}/origin.git" "${tmp}/work" 2>/dev/null
 cd "${tmp}/work"
@@ -22,7 +25,15 @@ change() {
 }
 
 person() { change someone@example.com "$@"; }
-bot() { change "${dependabot}" "$@"; }
+
+# A Dependabot pull request squash-merged on GitHub, which GitHub commits and signs.
+bot() {
+  GIT_COMMITTER_NAME=GitHub GIT_COMMITTER_EMAIL=noreply@github.com change "${dependabot}" "$@"
+  gh sign HEAD
+}
+
+# Dependabot's email on a commit GitHub didn't make, pushed straight to main.
+forged() { change "${dependabot}" "$@"; }
 
 publish() {
   git push -q origin main --tags
@@ -47,14 +58,14 @@ expect() {
 }
 
 build() {
-  out="$(LINE_REMOTE=origin bash "${line_script}" build HEAD)"
+  out="$(LINE_TOKEN=fake bash "${line_script}" build HEAD)"
   git fetch -q origin
 }
 
 person app "feat: start"
 git tag v0.9.0
 mkdir -p scripts/release
-cp "${here}/release-line.sh" "${here}/automated-only.sh" scripts/release/
+cp "${here}/release-line.sh" "${here}/automated-only.sh" "${here}/github-commit.sh" scripts/release/
 person app "feat: add the release scripts"
 bot deps "deps: bump a library"
 publish
@@ -65,12 +76,17 @@ git tag v1.0.0
 person app "feat: a feature people made"
 bot deps "deps: bump another library"
 change "${netspeedybot}" CHANGELOG.md "docs: release 1.0.0"
+forged unsigned "deps: an update GitHub didn't make"
+GIT_COMMITTER_NAME=GitHub GIT_COMMITTER_EMAIL=noreply@github.com forged unsigned "deps: an update GitHub didn't sign"
 bot pins "build: refresh the pinned tools"
 publish
 build
 expect "the first build" line=release/v1.0 root=v1.0.0 picked=2 pushed=true held=
-if [[ "$(git log --format='%ae %ce' v1.0.0..origin/release/v1.0 | sort -u)" != "${dependabot} ${netspeedybot}" ]]; then
-  fail "the line's commits aren't the bot's, committed by netspeedybot"
+if [[ "$(git log --format='%ae %ce' v1.0.0..origin/release/v1.0 | sort -u)" != "${netspeedybot} noreply@github.com" ]]; then
+  fail "the line's commits weren't made through GitHub's API"
+fi
+if grep -q "GitHub didn't" <<<"$(git log --format=%s v1.0.0..origin/release/v1.0)"; then
+  fail "an update GitHub didn't make and sign reached the line"
 fi
 if [[ "$(git show origin/release/v1.0:app)" != "$(git show v1.0.0:app)" ]]; then
   fail "the person's feature reached the line"
@@ -106,6 +122,14 @@ git push -q -f origin HEAD:release/v1.0
 git fetch -q origin
 if grep -qx automated_only=true <<<"$(bash "${line_script}" automated v1.0.0 origin/release/v1.0)"; then
   fail "a bot commit someone else committed would release by itself"
+fi
+git reset -q --hard "${line_head}"
+GIT_COMMITTER_NAME=GitHub GIT_COMMITTER_EMAIL=noreply@github.com git -c user.name=netspeedybot -c user.email="${netspeedybot}" \
+  commit -q --allow-empty -m "deps: named after GitHub but not signed"
+git push -q -f origin HEAD:release/v1.0
+git fetch -q origin
+if grep -qx automated_only=true <<<"$(bash "${line_script}" automated v1.0.0 origin/release/v1.0)"; then
+  fail "a commit naming GitHub as committer without its signature would release by itself"
 fi
 git push -q -f origin "${line_head}:refs/heads/release/v1.0"
 git fetch -q origin
