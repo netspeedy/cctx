@@ -184,6 +184,8 @@ jobs:
 
       - name: Check out the outgoing line's last docs
         id: line
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           found="$(bash scripts/release/docs-archive-commit.sh "${RELEASE_REF}")"
           line="$(sed -n 's/^line=//p' <<<"${found}")"

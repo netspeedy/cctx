@@ -118,15 +118,15 @@ jobs:
         if: env.IS_LINE != 'true' && steps.releasable.outputs.current == 'true'
         continue-on-error: true
         env:
-          RELEASE_AUTOMATION_TOKEN: ${{ secrets.RELEASE_AUTOMATION_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
+          LINE_TOKEN: ${{ secrets.RELEASE_AUTOMATION_TOKEN }}
         run: |
           previous="$(git tag --merged "${RELEASE_SHA}" --list 'v*' --sort=-v:refname | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | head -n1 || true)"
           if grep -qx automated_only=true <<<"$(bash scripts/release/automated-only.sh "${previous}" "${RELEASE_SHA}")"; then
             echo "needed=false" >> "${GITHUB_OUTPUT}"
             exit 0
           fi
-          LINE_REMOTE="https://x-access-token:${RELEASE_AUTOMATION_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" \
-            bash scripts/release/release-line.sh build "${RELEASE_SHA}" >> "${GITHUB_OUTPUT}"
+          bash scripts/release/release-line.sh build "${RELEASE_SHA}" >> "${GITHUB_OUTPUT}"
 
       - name: Skip if it already has a release tag
         id: existing
@@ -143,6 +143,8 @@ jobs:
       - name: Work out the next release
         id: release
         if: steps.existing.outputs.release_required == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: bash scripts/release/next-release.sh >> "${GITHUB_OUTPUT}"
 
       - name: Work out the next candidate
@@ -163,6 +165,7 @@ jobs:
         id: authors
         if: steps.release.outputs.release_required == 'true'
         env:
+          GH_TOKEN: ${{ github.token }}
           PREVIOUS_TAG: ${{ steps.release.outputs.previous_tag }}
         run: |
           if [[ "${IS_LINE}" == true ]]; then
@@ -175,6 +178,7 @@ jobs:
       - name: Check the changelog has the release's entries
         if: steps.release.outputs.candidate_required == 'true' && env.IS_LINE != 'true'
         env:
+          GH_TOKEN: ${{ github.token }}
           PREVIOUS_TAG: ${{ steps.release.outputs.previous_tag }}
         run: bash scripts/release/check-changelog.sh entries "${PREVIOUS_TAG}" "${RELEASE_SHA}"
 
