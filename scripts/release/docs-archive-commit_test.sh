@@ -1,11 +1,15 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-script="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/docs-archive-commit.sh"
+here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+script="${here}/docs-archive-commit.sh"
 tmp="$(mktemp -d)"
 trap 'rm -rf "${tmp}"' EXIT
 export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
-cd "${tmp}"
+mkdir "${tmp}/bin" "${tmp}/repo"
+install -m 755 "${here}/fake-gh.sh" "${tmp}/bin/gh"
+export PATH="${tmp}/bin:${PATH}" GITHUB_REPOSITORY=netspeedy/example
+cd "${tmp}/repo"
 git init -q -b main
 failed=0
 n=0
@@ -19,7 +23,11 @@ change() {
 }
 
 person() { change someone someone@example.com "$1"; }
-bot() { change "dependabot[bot]" "49699333+dependabot[bot]@users.noreply.github.com" "$1"; }
+bot() {
+  GIT_COMMITTER_NAME=GitHub GIT_COMMITTER_EMAIL=noreply@github.com \
+    change "dependabot[bot]" "49699333+dependabot[bot]@users.noreply.github.com" "$1"
+  gh sign HEAD
+}
 
 # expect NAME TAG KEY=VALUE...: the script prints each line given for TAG.
 expect() {

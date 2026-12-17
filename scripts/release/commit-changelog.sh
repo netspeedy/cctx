@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
-# Commit a stable release's changelog section (changelog.sh) to main as
-# netspeedybot, pushed with RELEASE_AUTOMATION_TOKEN, and try again on the new
-# main if main moves first. The commit is made in a worktree of its own, so the
-# checkout running this is left alone.
+# Commit a stable release's changelog section (changelog.sh) to main through
+# GitHub's API with RELEASE_AUTOMATION_TOKEN (github-commit.sh), so GitHub signs
+# it as netspeedybot's, and try again on the new main if main moves first. The
+# commit is made in a worktree of its own, so the checkout running this is left
+# alone.
 #
 # Usage: bash scripts/release/commit-changelog.sh vX.Y.Z <release commit>
 set -euo pipefail
@@ -30,9 +31,14 @@ for attempt in 1 2 3 4 5; do
   fi
   git -C "${work}/main" -c user.name=netspeedybot -c user.email=45371234+netspeedybot@users.noreply.github.com \
     commit -q -m "docs: release ${tag#v}" -- CHANGELOG.md
-  if git -C "${work}/main" push -q "${remote}" HEAD:refs/heads/main; then
-    echo "Recorded ${tag#v} in CHANGELOG.md on main as $(git -C "${work}/main" rev-parse HEAD)."
+  status=0
+  made="$(GH_TOKEN="${RELEASE_AUTOMATION_TOKEN}" bash "${here}/github-commit.sh" main \
+    "$(git rev-parse origin/main)" "$(git -C "${work}/main" rev-parse HEAD)")" || status=$?
+  if [[ "${status}" -eq 0 ]]; then
+    echo "Recorded ${tag#v} in CHANGELOG.md on main as ${made}."
     exit 0
+  elif [[ "${status}" -ne 3 ]]; then
+    exit 1
   fi
   echo "main moved before the changelog reached it; trying again on the new main (${attempt})" >&2
   sleep "$((attempt * 5))"

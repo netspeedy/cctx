@@ -1,11 +1,15 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-check="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/check-changelog.sh"
+here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+check="${here}/check-changelog.sh"
 tmp="$(mktemp -d)"
 trap 'rm -rf "${tmp}"' EXIT
 export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
-cd "${tmp}"
+mkdir "${tmp}/bin" "${tmp}/repo"
+install -m 755 "${here}/fake-gh.sh" "${tmp}/bin/gh"
+export PATH="${tmp}/bin:${PATH}" GITHUB_REPOSITORY=netspeedy/example
+cd "${tmp}/repo"
 git init -q -b main
 failed=0
 
@@ -83,10 +87,14 @@ expect pass "a documentation change correcting a release" placement "${released}
 
 git switch -q -c bots "${released}"
 echo 4 >deps
-commit "${dependabot}" "deps: bump something"
+GIT_COMMITTER_NAME=GitHub GIT_COMMITTER_EMAIL=noreply@github.com commit "${dependabot}" "deps: bump something"
+gh sign HEAD
 echo 5 >ci
 commit "${person}" "ci: something people did that doesn't release"
 expect pass "a release of only automated updates, with nothing under Unreleased" entries v1.1.0 HEAD
+echo 6 >deps
+commit "${dependabot}" "deps: an update GitHub didn't make"
+expect fail "Dependabot's email on a commit GitHub didn't make, with nothing under Unreleased" entries v1.1.0 HEAD
 
 if [[ "${failed}" -ne 0 ]]; then
   exit 1

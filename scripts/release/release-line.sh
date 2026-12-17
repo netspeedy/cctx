@@ -5,19 +5,20 @@
 # bots move the patch, so the numbers never meet.
 #
 #   release-line.sh build [<main commit>]
-#     Adds the bot commits since main's last stable release that its line doesn't have yet, in
-#     order, committed by netspeedybot, and pushes the line to LINE_REMOTE when that's set. Prints
-#     line=, root=, head=, picked=, pushed= and held=, the commit that didn't apply: it and every
-#     bot commit after it wait. It prints line= alone when that release predates release lines,
-#     because a line runs the workflows of the release it's built on.
+#     Adds the automated commits since main's last stable release that its line doesn't have yet,
+#     in order, and when LINE_TOKEN is set makes them on GitHub's copy of the line through its API
+#     with that token (github-commit.sh), so GitHub signs them. Prints line=, root=, head=,
+#     picked=, pushed= and held=, the commit that didn't apply: it and every bot commit after it
+#     wait. It prints line= alone when that release predates release lines, because a line runs
+#     the workflows of the release it's built on.
 #   release-line.sh accepts <commit>
 #     Exits 0 when <commit> may be released: it's on main, or on the line of a stable release
 #     that's on main.
 #   release-line.sh automated <since tag> <commit>
-#     Prints automated_only=true when every commit in <since tag>..<commit> was authored by an
-#     automated account and committed by netspeedybot, so the line can release it by itself.
-#     A person's fix on the line, such as resolving a held update with git cherry-pick -x, waits
-#     for a promotion like any change a person makes. Also prints human_commits=.
+#     Prints automated_only=true when every commit in <since tag>..<commit> is automated, as
+#     automated-only.sh --commit decides, so the line can release it by itself. A person's fix on
+#     the line, such as resolving a held update with git cherry-pick -x, waits for a promotion
+#     like any change a person makes. Also prints human_commits=.
 #   release-line.sh current <commit>
 #     Exits 0 when <commit> is on main, or its line is built on main's last stable release, so a
 #     line a promotion has overtaken releases nothing more.
@@ -26,17 +27,17 @@
 #   release-line.sh highest <tag>
 #     Exits 0 when <tag> is the highest stable release, so nothing "latest" moves backwards.
 #
-# The automated accounts are the ones automated-only.sh trusts. Needs the whole history with tags,
-# origin/main and the origin/release/* branches, which actions/checkout fetches with fetch-depth: 0.
+# Automated commits are the ones automated-only.sh --commit accepts, so it needs gh and GH_TOKEN.
+# Needs the whole history with tags, origin/main and the origin/release/* branches, which
+# actions/checkout fetches with fetch-depth: 0.
 set -euo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 netspeedybot="45371234+netspeedybot@users.noreply.github.com"
-bots="$(sed -n 's/^[[:space:]]*automated\["\([^"]*\)"\] = 1$/\1/p' "${here}/automated-only.sh")"
 usage="usage: $0 build [<main commit>] | accepts <commit> | automated <since tag> <commit> | current <commit> | root <commit> | highest <tag>"
 
-is_bot() {
-  grep -qxF -- "$1" <<<"${bots}"
+automated_commit() {
+  bash "${here}/automated-only.sh" --commit "$1" </dev/null
 }
 
 stable_only() {
@@ -93,9 +94,9 @@ accepts() {
 automated() {
   local since="$1" commit="$2" people
   people="$(
-    git log --format='%ae%x1f%ce%x1f%p' "${since}..${commit}" |
-      while IFS=$'\x1f' read -r author committer parents; do
-        if [[ "${parents}" == *" "* ]] || ! is_bot "${author}" || [[ "${committer}" != "${netspeedybot}" ]]; then
+    git log --format='%H%x1f%p' "${since}..${commit}" |
+      while IFS=$'\x1f' read -r sha parents; do
+        if [[ "${parents}" == *" "* ]] || ! automated_commit "${sha}"; then
           echo x
         fi
       done | wc -l | tr -d ' '
@@ -123,7 +124,7 @@ current() {
 }
 
 build() {
-  local main root line head work sha author subject picked count=0 held="" held_subject="" pushed=false
+  local main root line head work sha subject picked count=0 held="" held_subject="" pushed=false
   local -a wanted=()
   main="$(git rev-parse --verify "${1:-HEAD}^{commit}")"
   root="$(last_stable "${main}")"
@@ -138,13 +139,13 @@ build() {
   fi
 
   picked="$(git log --format=%B "${root}..${head}" | sed -n 's/^(cherry picked from commit \([0-9a-f]\{40\}\))$/\1/p')"
-  while IFS=$'\x1f' read -r sha author subject; do
-    if ! is_bot "${author}" || [[ "${subject}" =~ ^(docs:\ release\ |chore\(release\)) ]] ||
-      grep -qxF -- "${sha}" <<<"${picked}"; then
+  while IFS=$'\x1f' read -r sha subject; do
+    if [[ "${subject}" =~ ^(docs:\ release\ |chore\(release\)) ]] || grep -qxF -- "${sha}" <<<"${picked}" ||
+      ! automated_commit "${sha}"; then
       continue
     fi
     wanted+=("${sha}")
-  done < <(git log --reverse --first-parent --no-merges --format='%H%x1f%ae%x1f%s' "${root}..${main}")
+  done < <(git log --reverse --first-parent --no-merges --format='%H%x1f%s' "${root}..${main}")
 
   if ((${#wanted[@]} > 0)); then
     work="$(mktemp -d)"
@@ -160,10 +161,11 @@ build() {
         break
       fi
     done
-    head="$(git -C "${work}/line" rev-parse HEAD)"
-    if ((count > 0)) && [[ -n "${LINE_REMOTE:-}" ]]; then
-      git -C "${work}/line" push -q "${LINE_REMOTE}" "HEAD:refs/heads/${line}"
+    if ((count > 0)) && [[ -n "${LINE_TOKEN:-}" ]]; then
+      head="$(publish "${line}" "${head}" "$(git -C "${work}/line" rev-parse HEAD)")"
       pushed=true
+    else
+      head="$(git -C "${work}/line" rev-parse HEAD)"
     fi
     git worktree remove --force "${work}/line"
     rm -rf "${work}"
@@ -178,6 +180,20 @@ pushed=${pushed}
 held=${held}
 held_subject=${held_subject}
 EOF
+}
+
+# Makes the commits <from>..<to> on GitHub's <line>, creating it at <from> when it isn't there,
+# and prints the line's new head.
+publish() {
+  local line="$1" head="$2" sha
+  if ! git rev-parse -q --verify "refs/remotes/origin/${line}" >/dev/null; then
+    GH_TOKEN="${LINE_TOKEN}" gh api -X POST "repos/${GH_REPO:-${GITHUB_REPOSITORY:?}}/git/refs" \
+      -f ref="refs/heads/${line}" -f sha="${head}" >/dev/null || return 1
+  fi
+  for sha in $(git rev-list --reverse "${head}..$3"); do
+    head="$(GH_TOKEN="${LINE_TOKEN}" bash "${here}/github-commit.sh" "${line}" "${head}" "${sha}")" || return 1
+  done
+  echo "${head}"
 }
 
 highest() {

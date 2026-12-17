@@ -1,11 +1,15 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-next="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/next-release.sh"
+here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+next="${here}/next-release.sh"
 tmp="$(mktemp -d)"
 trap 'rm -rf "${tmp}"' EXIT
 export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
-cd "${tmp}"
+mkdir "${tmp}/bin" "${tmp}/repo"
+install -m 755 "${here}/fake-gh.sh" "${tmp}/bin/gh"
+export PATH="${tmp}/bin:${PATH}" GITHUB_REPOSITORY=netspeedy/example
+cd "${tmp}/repo"
 git init -q -b main
 failed=0
 n=0
@@ -17,11 +21,17 @@ commit() {
   git -c user.name=someone -c user.email=someone@example.com commit -q -m "$1"
 }
 
-bot() {
+# Dependabot's email, on a commit GitHub made and signed when bot is set.
+dependabot() {
   n=$((n + 1))
   echo "${n}" >"bot-${n}"
   git add -A
   git -c user.name="dependabot[bot]" -c user.email="49699333+dependabot[bot]@users.noreply.github.com" commit -q -m "$1"
+}
+
+bot() {
+  GIT_COMMITTER_NAME=GitHub GIT_COMMITTER_EMAIL=noreply@github.com dependabot "$1"
+  gh sign HEAD
 }
 
 # expect NAME KEY=VALUE...: next-release.sh at HEAD prints each line given.
@@ -50,6 +60,9 @@ expect "a bot update" release_required=true next_tag=v1.26.1 bump=patch latest_c
 git tag v1.26.1
 bot "docs: release 1.26.1"
 expect "the bot release's changelog commit" release_required=false
+dependabot "deps: an update GitHub didn't make"
+expect "Dependabot's email on a commit GitHub didn't make" next_tag=v1.27.0 bump=minor
+git reset -q --hard HEAD^
 
 commit "fix: a fix people made"
 expect "a person's fix moves the minor" next_tag=v1.27.0 bump=minor latest_candidate= candidate_required=true
