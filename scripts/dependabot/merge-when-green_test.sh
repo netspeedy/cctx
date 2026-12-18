@@ -98,6 +98,13 @@ case "${1} ${2}" in
     exec bash "${FAKE_GH}" "$@"
     ;;
   'pr review')
+    if [[ "${MOCK_REVIEW_DOWN:-}" == actions ]]; then
+      echo 'failed to create review: GraphQL: GitHub Actions is not permitted to approve pull requests. (addPullRequestReview)' >&2
+      exit 1
+    elif [[ -n "${MOCK_REVIEW_DOWN:-}" ]]; then
+      echo 'GraphQL: Resource not accessible by personal access token (addPullRequestReview)' >&2
+      exit 1
+    fi
     printf 'review as %s\n' "${GH_TOKEN}" >>"${MOCK_MERGES}"
     ;;
   'pr merge')
@@ -277,17 +284,19 @@ test ! -s "${tmp}/merges"
 
 # A check that can't run fails the run, and the workflow's last step opens one issue naming the
 # pull request. A refusal is the check working, so it opens nothing, and once every pull request
-# the issue names has been checked or closed, the issue closes.
+# the issue names has gone through a run cleanly or closed, the issue closes.
+issue_script="${here}/../release/automated-pr-issue.sh"
 sweep() {
-  local status=0
-  rm -f "${RUNNER_TEMP}"/automated-pr-*
+  local status=0 job=success
+  rm -f "${RUNNER_TEMP}"/merge-sweep-*
   bash "${script}" >"${tmp}/output" 2>&1 || status=$?
-  bash "${here}/../release/automated-pr-issue.sh" "${RUNNER_TEMP}/automated-pr-checked" \
-    "${RUNNER_TEMP}/automated-pr-errors"
+  if ((status)); then job=failure; fi
+  JOB_STATUS="${job}" bash "${issue_script}" "${RUNNER_TEMP}/merge-sweep-clean" "${RUNNER_TEMP}/merge-sweep-problems"
   return "${status}"
 }
 export AUTOMATION_AUTOMERGE_TOKEN=automerge-token
-compare_down="#7: Couldn't list the commits ${head_sha:0:7} adds over ${base_sha:0:7}: gh: Server Error (HTTP 502)"
+compare_down="#7: Couldn't check its commits, so it isn't merged: Couldn't list the commits ${head_sha:0:7} adds"
+compare_down="${compare_down} over ${base_sha:0:7}: gh: Server Error (HTTP 502)"
 
 RUN_HEAD_SHA="${person_sha}" MOCK_RUN_HEAD="${person_sha}" MOCK_PR_HEAD="${person_sha}" sweep
 grep -q '^#7 is left for a person to review and merge' "${tmp}/output"
@@ -295,11 +304,11 @@ test ! -e "${MOCK_ISSUES}/log"
 
 # GitHub lists a new issue a little late, which mustn't look like another run's.
 if MOCK_LAG=1 MOCK_COMPARE_DOWN=1 sweep; then echo "a check that couldn't run passed" >&2; exit 1; fi
-grep -q "^::error::Couldn't check #7's commits, so it isn't merged: Couldn't list the commits" "${tmp}/output"
+grep -q "^::error::#7: Couldn't check its commits, so it isn't merged: Couldn't list the commits" "${tmp}/output"
 test ! -s "${tmp}/merges"
 test "$(cat "${MOCK_ISSUES}/log")" = 'create 1'
 test "$(cat "${MOCK_ISSUES}/1.state")" = open
-test "$(cat "${MOCK_ISSUES}/1.title")" = "The merge sweep couldn't check bot PRs"
+test "$(cat "${MOCK_ISSUES}/1.title")" = 'The merge sweep needs attention'
 grep -qxF -- "- ${compare_down}" "${MOCK_ISSUES}/1.body"
 
 # The same error again says nothing new; GitHub not giving a verdict on a commit is added.
@@ -307,14 +316,14 @@ if MOCK_COMPARE_DOWN=1 sweep; then exit 1; fi
 test "$(cat "${MOCK_ISSUES}/log")" = 'create 1'
 if MOCK_COMMITS_DOWN=1 sweep; then exit 1; fi
 test "$(tail -n1 "${MOCK_ISSUES}/log")" = 'comment 1'
-grep -qF -- "- #7: Couldn't check ${head_sha:0:7} (deps: update example): Couldn't get GitHub's verdict" \
+grep -qF -- "- #7: Couldn't check its commits, so it isn't merged: Couldn't check ${head_sha:0:7} (deps: update example)" \
   "${MOCK_ISSUES}/1.comments"
 test ! -s "${tmp}/merges"
 
-# A pull request the issue names stays unresolved until it's checked or closed.
+# A pull request the issue names stays unresolved until a run goes through it cleanly or it's closed.
 printf -- '- #9: an error\n' >>"${MOCK_ISSUES}/1.comments"
-echo '#7' >"${tmp}/checked"
-if MOCK_OTHER_PR_STATE=down bash "${here}/../release/automated-pr-issue.sh" "${tmp}/checked" /dev/null 2>/dev/null; then
+echo '#7' >"${tmp}/clean"
+if MOCK_OTHER_PR_STATE=down bash "${issue_script}" "${tmp}/clean" /dev/null 2>/dev/null; then
   echo "closed the issue without knowing #9's state" >&2
   exit 1
 fi
@@ -336,6 +345,24 @@ grep -qxF -- "- ${compare_down}" "${MOCK_ISSUES}/2.comments"
 echo open >"${MOCK_ISSUES}/3.state"
 if MOCK_COMPARE_DOWN=1 sweep; then exit 1; fi
 test "$(tail -n2 "${MOCK_ISSUES}/log")" = "$(printf 'comment 3\nclose 3 not_planned')"
+
+# A failed approval raises it too, though the merge goes ahead, unless the repository doesn't let
+# GITHUB_TOKEN approve at all.
+rm -rf "${MOCK_ISSUES:?}" && mkdir "${MOCK_ISSUES}"
+MOCK_REVIEW_DOWN=actions sweep
+grep -q '^#7 merged\.$' "${tmp}/output"
+test ! -e "${MOCK_ISSUES}/log"
+MOCK_REVIEW_DOWN=1 sweep
+grep -q '^#7 merged\.$' "${tmp}/output"
+grep -qxF -- "- #7: Couldn't approve it before merging: GraphQL: Resource not accessible by personal access token (addPullRequestReview)" \
+  "${MOCK_ISSUES}/1.body"
+: >"${tmp}/merges"
+
+# So does a run that fails without naming a pull request, which a clean run then clears.
+JOB_STATUS=failure bash "${issue_script}" /dev/null /dev/null
+grep -qxF -- '- A run failed without naming a pull request.' "${MOCK_ISSUES}/1.comments"
+JOB_STATUS=success bash "${issue_script}" "${tmp}/clean" /dev/null
+test "$(tail -n1 "${MOCK_ISSUES}/log")" = 'close 1 completed'
 unset AUTOMATION_AUTOMERGE_TOKEN
 
 # Main merged into the branch by refresh-from-main.sh is GitHub's commit as well.
@@ -403,14 +430,16 @@ grep -q '^#7 deferred: Main moved since CI tested it\.' "${tmp}/output"
 grep -q '^refresh as automerge-token' "${tmp}/merges"
 : >"${tmp}/merges"
 
+# A merge GitHub keeps refusing fails the run and raises the issue.
 refused "${denied}" "${denied}"
 { after open false true; after open false true; } >"${tmp}/after"
-if AUTOMATION_AUTOMERGE_TOKEN=automerge-token bash "${script}" >"${tmp}/output"; then
+if AUTOMATION_AUTOMERGE_TOKEN=automerge-token sweep; then
   echo 'a merge GitHub refused twice passed' >&2
   exit 1
 fi
-grep -q '^::error::#7 failed: GitHub refused it twice' "${tmp}/output"
-grep -q 'Resource not accessible' "${tmp}/output"
+grep -q '^::error::#7: GitHub refused it twice' "${tmp}/output"
+grep -qF -- "- #7: GitHub refused it twice while it was open and mergeable at the tested head. GitHub said: ${denied}" \
+  "${MOCK_ISSUES}/2.body"
 : >"${tmp}/merges"
 rm -f "${tmp}/merges.refused"
 unset MOCK_MERGE_RESULTS MOCK_PR_AFTER
