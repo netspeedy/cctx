@@ -69,6 +69,14 @@ if [[ ! "${title}" =~ ${conventional} ]]; then
   exit 0
 fi
 
+# A squash merge makes every commit on the branch the opener's, so a person's commit pushed onto a
+# bot's branch would reach main as the bot's.
+if ! verdict="$(bash "$(dirname "${BASH_SOURCE[0]}")/../release/automated-pr.sh" "${RUN_BASE_SHA}" "${RUN_HEAD_SHA}")"; then
+  echo "#${PR_NUMBER} is left for a person to review and merge: ${verdict}"
+  printf '#%s is left for a person to review and merge: %s\n' "${PR_NUMBER}" "${verdict}" >>"${GITHUB_STEP_SUMMARY:-/dev/null}"
+  exit 0
+fi
+
 if [[ "${DRY_RUN:-0}" == 1 ]]; then
   echo "Would merge #${PR_NUMBER} at ${RUN_HEAD_SHA} into ${RUN_BASE_SHA}."
   exit 0
