@@ -48,8 +48,32 @@ close() {
   gh api -X PATCH "repos/${repo}/issues/$1" -f state=closed -f state_reason="$3" >/dev/null
 }
 
-issues="$(open_issues)"
-issue="${issues%%$'\n'*}"
+# Comments the lines issue $1 doesn't show yet.
+add() {
+  local text new
+  text="$(shown "$1" | tr -d '\r')"
+  new="$(grep -vxF -f <(printf '%s\n' "${text}") <<<"$2" || true)"
+  if [[ -n "${new}" ]]; then
+    comment "$1" "The sweep couldn't check these either${run}:
+
+${new}"
+  fi
+}
+
+# Two runs can open the issue at once, so a run that finds more than one, counting any it just
+# opened, keeps the oldest and closes the rest into it.
+dedupe() {
+  local listed extra
+  listed="$(open_issues)"
+  issues="$(printf '%s\n' "${listed}" "$@" | sed '/^$/d' | sort -nu)"
+  issue="${issues%%$'\n'*}"
+  for extra in $(tail -n +2 <<<"${issues}"); do
+    add "${issue}" "$(shown "${extra}" | tr -d '\r' | grep '^- #' || true)"
+    close "${extra}" "Duplicate of #${issue}." not_planned
+  done
+}
+
+dedupe
 
 if [[ -n "${errors}" ]]; then
   lines="- ${errors//$'\n'/$'\n'- }"
@@ -58,33 +82,25 @@ if [[ -n "${errors}" ]]; then
       -f body="The merge sweep couldn't check every commit on these pull requests, so it hasn't merged them${run}. It closes this issue once each one has been checked or closed.
 
 ${lines}")"
-    # Two runs can open it at once; the older issue stays.
-    issues="$(open_issues)"
-    issue="${issues%%$'\n'*}"
-    if [[ "${issue}" == "${created}" ]]; then
-      exit 0
-    fi
-    close "${created}" "Duplicate of #${issue}." not_planned
+    # GitHub lists a new issue a few seconds late, another run's included.
+    sleep 10
+    dedupe "${created}"
   fi
-  text="$(shown "${issue}" | tr -d '\r')"
-  new="$(grep -vxF -f <(printf '%s\n' "${text}") <<<"${lines}" || true)"
-  if [[ -n "${new}" ]]; then
-    comment "${issue}" "A later run couldn't check these${run}:
-
-${new}"
-  fi
+  add "${issue}" "${lines}"
   exit 0
 fi
 
-for issue in ${issues}; do
-  named="$(shown "${issue}" | sed -n 's/^- #\([0-9][0-9]*\): .*/\1/p' | sort -un)"
-  for pr in ${named}; do
-    if ! grep -qx "#${pr}" <<<"${checked}"; then
-      state="$(gh api "repos/${repo}/pulls/${pr}" --jq .state)"
-      if [[ "${state}" == open ]]; then
-        continue 2
-      fi
-    fi
-  done
-  close "${issue}" "Every pull request named here has now been checked or closed${run}." completed
+if [[ -z "${issue}" ]]; then
+  exit 0
+fi
+named="$(shown "${issue}" | sed -n 's/^- #\([0-9][0-9]*\): .*/\1/p' | sort -un)"
+for pr in ${named}; do
+  if grep -qx "#${pr}" <<<"${checked}"; then
+    continue
+  fi
+  state="$(gh api "repos/${repo}/pulls/${pr}" --jq .state)"
+  if [[ "${state}" == open ]]; then
+    exit 0
+  fi
 done
+close "${issue}" "Every pull request named here has now been checked or closed${run}." completed
