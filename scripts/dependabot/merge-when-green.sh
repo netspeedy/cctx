@@ -69,19 +69,24 @@ if [[ ! "${title}" =~ ${conventional} ]]; then
   exit 0
 fi
 
+# The workflow's last step raises an issue for each problem recorded here (automated-pr-issue.sh),
+# and says the problem in the log and summary.
+problem() {
+  printf '#%s: %s\n' "${PR_NUMBER}" "$1" >>"${RUNNER_TEMP:?}/merge-sweep-problems"
+  printf '#%s: %s\n' "${PR_NUMBER}" "$1" >>"${GITHUB_STEP_SUMMARY:-/dev/null}"
+  echo "::error::#${PR_NUMBER}: $(printf '%s' "$1" | sed 's/%/%25/g')"
+}
+
 # A squash merge makes every commit on the branch the opener's, so a person's commit pushed onto a
-# bot's branch would reach main as the bot's. The workflow's last step reports a pull request the
-# check couldn't run on (automated-pr-issue.sh).
+# bot's branch would reach main as the bot's.
 check=0
 verdict="$(bash "$(dirname "${BASH_SOURCE[0]}")/../release/automated-pr.sh" "${RUN_BASE_SHA}" "${RUN_HEAD_SHA}" 2>&1)" ||
   check=$?
 if ((check > 1)); then
-  printf '#%s: %s\n' "${PR_NUMBER}" "${verdict}" >>"${RUNNER_TEMP:?}/automated-pr-errors"
-  printf "Couldn't check #%s's commits, so it isn't merged: %s\n" "${PR_NUMBER}" "${verdict}" >>"${GITHUB_STEP_SUMMARY:-/dev/null}"
-  echo "::error::Couldn't check #${PR_NUMBER}'s commits, so it isn't merged: $(printf '%s' "${verdict}" | sed 's/%/%25/g')"
+  problem "Couldn't check its commits, so it isn't merged: ${verdict}"
   exit 1
 fi
-printf '#%s\n' "${PR_NUMBER}" >>"${RUNNER_TEMP:?}/automated-pr-checked"
+printf '#%s\n' "${PR_NUMBER}" >>"${RUNNER_TEMP:?}/merge-sweep-clean"
 if ((check == 1)); then
   echo "#${PR_NUMBER} is left for a person to review and merge: ${verdict}"
   printf '#%s is left for a person to review and merge: %s\n' "${PR_NUMBER}" "${verdict}" >>"${GITHUB_STEP_SUMMARY:-/dev/null}"
@@ -117,9 +122,11 @@ if [[ "${author}" == netspeedybot ]]; then
   proposer="This repository's automation"
   reviewer="${workflow_token}"
 fi
-if ! GH_TOKEN="${reviewer}" gh pr review "${PR_NUMBER}" -R "${GH_REPO}" --approve \
-    --body "Approved automatically: all pull request checks passed against main at ${RUN_BASE_SHA}."; then
-  echo '::warning::Could not approve the pull request; merging without an approval.'
+if ! approval="$(GH_TOKEN="${reviewer}" gh pr review "${PR_NUMBER}" -R "${GH_REPO}" --approve \
+    --body "Approved automatically: all pull request checks passed against main at ${RUN_BASE_SHA}." 2>&1)" &&
+  # A repository that doesn't let GITHUB_TOKEN approve pull requests is set up that way.
+  ! grep -Fq 'GitHub Actions is not permitted to approve pull requests' <<<"${approval}"; then
+  problem "Couldn't approve it before merging: $(tail -n1 <<<"${approval}")"
 fi
 
 # A squash merge is authored by whoever opened the pull request, which the
@@ -209,7 +216,7 @@ case "${refusal}" in
     bring_up_to_date
     ;;
   *)
-    echo "::error::#${PR_NUMBER} failed: $(printf '%s %s' "${refusal_reason}" "${said}" | sed 's/%/%25/g')"
+    problem "${refusal_reason} ${said}"
     exit 1
     ;;
 esac
