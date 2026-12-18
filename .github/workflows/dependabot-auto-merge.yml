@@ -15,6 +15,7 @@ permissions:
   actions: read
   checks: read
   contents: write
+  issues: write
   pull-requests: write
   statuses: read
 
@@ -42,6 +43,15 @@ jobs:
           RUN_BASE_SHA: ${{ github.event.workflow_run.pull_requests[0].base.sha }}
           PR_NUMBER: ${{ github.event.workflow_run.pull_requests[0].number }}
         run: bash scripts/dependabot/merge-when-green.sh
+
+      - name: Report pull requests whose commits couldn't be checked
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          bash scripts/release/automated-pr-issue.sh "${RUNNER_TEMP}/automated-pr-checked" \
+            "${RUNNER_TEMP}/automated-pr-errors"
 
   refresh:
     if: github.event_name != 'workflow_run'

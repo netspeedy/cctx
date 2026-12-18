@@ -29,7 +29,10 @@ case "${1} ${2}" in
       state: "open", draft: false, title: $title, user: {login: $user},
       head: {sha: $head, ref: $branch, repo: {full_name: $repo}},
       base: {ref: "main", sha: $base}
-    }'
+    }' | jq -r "${4:-.}"
+    ;;
+  "api repos/${GH_REPO}/pulls/"*)
+    echo "${MOCK_OTHER_PR_STATE:-closed}"
     ;;
   "api repos/${GH_REPO}/git/ref/heads/main")
     if [[ -e "${MOCK_MERGES}.refused" && -n "${MOCK_MAIN_AFTER:-}" ]]; then
@@ -46,6 +49,11 @@ case "${1} ${2}" in
       '[{name: $gate, bucket: $bucket}, {name: "Go", bucket: $bucket}, {name: "Changelog", bucket: "skipping"}]'
     ;;
   'api -X')
+    if [[ "${4}" == "repos/${GH_REPO}/issues/"* ]]; then
+      echo closed >"${MOCK_ISSUES}/${4##*/}.state"
+      echo "close ${4##*/} ${8#state_reason=}" >>"${MOCK_ISSUES}/log"
+      exit 0
+    fi
     if [[ -n "${MOCK_CONFLICT:-}" ]]; then
       echo 'gh: Merge conflict (HTTP 409)' >&2
       exit 1
@@ -100,6 +108,50 @@ case "${1} ${2}" in
       fi
     fi
     ;;
+  # Issues, kept as files: <number>.title, .state, .body and .comments.
+  'api --paginate')
+    if [[ "${3}" == */comments ]]; then
+      number="${3%/comments}"
+      cat "${MOCK_ISSUES}/${number##*/}.comments" 2>/dev/null || true
+      exit 0
+    fi
+    for state in "${MOCK_ISSUES}"/*.state; do
+      if [[ -e "${state}" && "$(cat "${state}")" == open ]]; then
+        number="$(basename "${state}" .state)"
+        jq -n --argjson number "${number}" --rawfile title "${MOCK_ISSUES}/${number}.title" \
+          '{number: $number, title: $title}'
+      fi
+    done | jq -s .
+    ;;
+  "api repos/${GH_REPO}/issues")
+    for arg in "$@"; do
+      case "${arg}" in
+        title=*) title="${arg#title=}" ;;
+        body=*) body="${arg#body=}" ;;
+      esac
+    done
+    new_issue() {
+      local number
+      number="$(($(find "${MOCK_ISSUES}" -name '*.state' | wc -l) + 1))"
+      printf '%s' "$1" >"${MOCK_ISSUES}/${number}.title"
+      echo open >"${MOCK_ISSUES}/${number}.state"
+      printf '%s\n' "$2" >"${MOCK_ISSUES}/${number}.body"
+      echo "create ${number}" >>"${MOCK_ISSUES}/log"
+      echo "${number}"
+    }
+    if [[ -n "${MOCK_RACE:-}" ]]; then
+      new_issue "${title}" "- #8: another run's error" >/dev/null
+    fi
+    new_issue "${title}" "${body}"
+    ;;
+  "api repos/${GH_REPO}/issues/"*/comments)
+    number="${2%/comments}"
+    printf '%s\n' "${4#body=}" >>"${MOCK_ISSUES}/${number##*/}.comments"
+    echo "comment ${number##*/}" >>"${MOCK_ISSUES}/log"
+    ;;
+  "api repos/${GH_REPO}/issues/"*)
+    cat "${MOCK_ISSUES}/${2##*/}.body"
+    ;;
   *)
     printf 'unexpected gh command: %s\n' "$*" >&2
     exit 1
@@ -145,6 +197,8 @@ export GH_REPO=netspeedy/cctx RUN_ID=42 RUN_HEAD_SHA="${head_sha}" RUN_BASE_SHA=
 export MOCK_RUN_HEAD="${head_sha}" MOCK_RUN_BASE="${base_sha}" MOCK_PR_HEAD="${head_sha}"
 export MOCK_PR_BASE="${base_sha}" MOCK_PR_USER='dependabot[bot]' MOCK_MAIN_SHA="${base_sha}"
 export MOCK_CHECK_BUCKET=pass MOCK_MERGES="${tmp}/merges"
+export MOCK_ISSUES="${tmp}/issues" RUNNER_TEMP="${tmp}/runner"
+mkdir "${MOCK_ISSUES}" "${RUNNER_TEMP}"
 export PATH="${tmp}/bin:${PATH}" GH_TOKEN=workflow-token
 unset AUTOMATION_AUTOMERGE_TOKEN
 
@@ -213,15 +267,55 @@ grep -q "^#7 is left for a person to review and merge: ${person_sha:0:7} (fix: a
 if grep -q "${head_sha:0:7}" "${tmp}/output"; then echo "named Dependabot's own commit" >&2; exit 1; fi
 test ! -s "${tmp}/merges"
 
-# A commit GitHub can't give a verdict on counts as a person's, and so does a branch it can't list.
-MOCK_COMMITS_DOWN=1 AUTOMATION_AUTOMERGE_TOKEN=automerge-token bash "${script}" >"${tmp}/output" 2>"${tmp}/errors"
-grep -q "^#7 is left for a person to review and merge: ${head_sha:0:7} (deps: update example)" "${tmp}/output"
-grep -q "Couldn't get GitHub's verdict on ${head_sha}" "${tmp}/errors"
+# A check that can't run fails the run, and the workflow's last step opens one issue naming the
+# pull request. A refusal is the check working, so it opens nothing, and once every pull request
+# the issue names has been checked or closed, the issue closes.
+sweep() {
+  local status=0
+  rm -f "${RUNNER_TEMP}"/automated-pr-*
+  bash "${script}" >"${tmp}/output" 2>&1 || status=$?
+  bash "${here}/../release/automated-pr-issue.sh" "${RUNNER_TEMP}/automated-pr-checked" \
+    "${RUNNER_TEMP}/automated-pr-errors"
+  return "${status}"
+}
+export AUTOMATION_AUTOMERGE_TOKEN=automerge-token
+compare_down="#7: Couldn't list the commits ${head_sha:0:7} adds over ${base_sha:0:7}: gh: Server Error (HTTP 502)"
+
+RUN_HEAD_SHA="${person_sha}" MOCK_RUN_HEAD="${person_sha}" MOCK_PR_HEAD="${person_sha}" sweep
+grep -q '^#7 is left for a person to review and merge' "${tmp}/output"
+test ! -e "${MOCK_ISSUES}/log"
+
+if MOCK_COMPARE_DOWN=1 sweep; then echo "a check that couldn't run passed" >&2; exit 1; fi
+grep -q "^::error::Couldn't check #7's commits, so it isn't merged: Couldn't list the commits" "${tmp}/output"
+test ! -s "${tmp}/merges"
+test "$(cat "${MOCK_ISSUES}/log")" = 'create 1'
+test "$(cat "${MOCK_ISSUES}/1.title")" = "The merge sweep couldn't check bot PRs"
+grep -qxF -- "- ${compare_down}" "${MOCK_ISSUES}/1.body"
+
+# The same error again says nothing new; GitHub not giving a verdict on a commit is added.
+if MOCK_COMPARE_DOWN=1 sweep; then exit 1; fi
+test "$(cat "${MOCK_ISSUES}/log")" = 'create 1'
+if MOCK_COMMITS_DOWN=1 sweep; then exit 1; fi
+test "$(tail -n1 "${MOCK_ISSUES}/log")" = 'comment 1'
+grep -qF -- "- #7: Couldn't check ${head_sha:0:7} (deps: update example): Couldn't get GitHub's verdict" \
+  "${MOCK_ISSUES}/1.comments"
 test ! -s "${tmp}/merges"
 
-MOCK_COMPARE_DOWN=1 AUTOMATION_AUTOMERGE_TOKEN=automerge-token bash "${script}" >"${tmp}/output"
-grep -q '^#7 is left for a person to review and merge: Couldn.t list the commits' "${tmp}/output"
-test ! -s "${tmp}/merges"
+# A pull request the issue names stays unresolved until it's checked or closed.
+printf -- '- #9: an error\n' >>"${MOCK_ISSUES}/1.comments"
+MOCK_OTHER_PR_STATE=open RUN_HEAD_SHA="${person_sha}" MOCK_RUN_HEAD="${person_sha}" MOCK_PR_HEAD="${person_sha}" sweep
+test "$(tail -n1 "${MOCK_ISSUES}/log")" = 'comment 1'
+sweep
+grep -q '^#7 merged\.$' "${tmp}/output"
+test "$(tail -n2 "${MOCK_ISSUES}/log")" = "$(printf 'comment 1\nclose 1 completed')"
+: >"${tmp}/merges"
+
+# Two runs opening the issue at once leave the older one.
+if MOCK_RACE=1 MOCK_COMPARE_DOWN=1 sweep; then exit 1; fi
+test "$(tail -n5 "${MOCK_ISSUES}/log")" = "$(printf 'create 2\ncreate 3\ncomment 3\nclose 3 not_planned\ncomment 2')"
+grep -q '^Duplicate of #2\.$' "${MOCK_ISSUES}/3.comments"
+grep -qxF -- "- ${compare_down}" "${MOCK_ISSUES}/2.comments"
+unset AUTOMATION_AUTOMERGE_TOKEN
 
 # Main merged into the branch by refresh-from-main.sh is GitHub's commit as well.
 RUN_BASE_SHA="${moved_sha}" MOCK_RUN_BASE="${moved_sha}" MOCK_PR_BASE="${moved_sha}" MOCK_MAIN_SHA="${moved_sha}" \
