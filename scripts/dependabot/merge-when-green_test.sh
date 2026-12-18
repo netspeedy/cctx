@@ -32,6 +32,10 @@ case "${1} ${2}" in
     }' | jq -r "${4:-.}"
     ;;
   "api repos/${GH_REPO}/pulls/"*)
+    if [[ "${MOCK_OTHER_PR_STATE:-}" == down ]]; then
+      echo 'gh: Server Error (HTTP 502)' >&2
+      exit 1
+    fi
     echo "${MOCK_OTHER_PR_STATE:-closed}"
     ;;
   "api repos/${GH_REPO}/git/ref/heads/main")
@@ -116,6 +120,9 @@ case "${1} ${2}" in
       exit 0
     fi
     for state in "${MOCK_ISSUES}"/*.state; do
+      if [[ -n "${MOCK_LAG:-}" && "$(basename "${state}" .state)" == "$(cat "${MOCK_ISSUES}/newest" 2>/dev/null)" ]]; then
+        continue
+      fi
       if [[ -e "${state}" && "$(cat "${state}")" == open ]]; then
         number="$(basename "${state}" .state)"
         jq -n --argjson number "${number}" --rawfile title "${MOCK_ISSUES}/${number}.title" \
@@ -134,9 +141,10 @@ case "${1} ${2}" in
       local number
       number="$(($(find "${MOCK_ISSUES}" -name '*.state' | wc -l) + 1))"
       printf '%s' "$1" >"${MOCK_ISSUES}/${number}.title"
-      echo open >"${MOCK_ISSUES}/${number}.state"
       printf '%s\n' "$2" >"${MOCK_ISSUES}/${number}.body"
       echo "create ${number}" >>"${MOCK_ISSUES}/log"
+      echo "${number}" >"${MOCK_ISSUES}/newest"
+      echo open >"${MOCK_ISSUES}/${number}.state"
       echo "${number}"
     }
     if [[ -n "${MOCK_RACE:-}" ]]; then
@@ -285,10 +293,12 @@ RUN_HEAD_SHA="${person_sha}" MOCK_RUN_HEAD="${person_sha}" MOCK_PR_HEAD="${perso
 grep -q '^#7 is left for a person to review and merge' "${tmp}/output"
 test ! -e "${MOCK_ISSUES}/log"
 
-if MOCK_COMPARE_DOWN=1 sweep; then echo "a check that couldn't run passed" >&2; exit 1; fi
+# GitHub lists a new issue a little late, which mustn't look like another run's.
+if MOCK_LAG=1 MOCK_COMPARE_DOWN=1 sweep; then echo "a check that couldn't run passed" >&2; exit 1; fi
 grep -q "^::error::Couldn't check #7's commits, so it isn't merged: Couldn't list the commits" "${tmp}/output"
 test ! -s "${tmp}/merges"
 test "$(cat "${MOCK_ISSUES}/log")" = 'create 1'
+test "$(cat "${MOCK_ISSUES}/1.state")" = open
 test "$(cat "${MOCK_ISSUES}/1.title")" = "The merge sweep couldn't check bot PRs"
 grep -qxF -- "- ${compare_down}" "${MOCK_ISSUES}/1.body"
 
@@ -303,6 +313,12 @@ test ! -s "${tmp}/merges"
 
 # A pull request the issue names stays unresolved until it's checked or closed.
 printf -- '- #9: an error\n' >>"${MOCK_ISSUES}/1.comments"
+echo '#7' >"${tmp}/checked"
+if MOCK_OTHER_PR_STATE=down bash "${here}/../release/automated-pr-issue.sh" "${tmp}/checked" /dev/null 2>/dev/null; then
+  echo "closed the issue without knowing #9's state" >&2
+  exit 1
+fi
+test "$(cat "${MOCK_ISSUES}/1.state")" = open
 MOCK_OTHER_PR_STATE=open RUN_HEAD_SHA="${person_sha}" MOCK_RUN_HEAD="${person_sha}" MOCK_PR_HEAD="${person_sha}" sweep
 test "$(tail -n1 "${MOCK_ISSUES}/log")" = 'comment 1'
 sweep
@@ -312,9 +328,14 @@ test "$(tail -n2 "${MOCK_ISSUES}/log")" = "$(printf 'comment 1\nclose 1 complete
 
 # Two runs opening the issue at once leave the older one.
 if MOCK_RACE=1 MOCK_COMPARE_DOWN=1 sweep; then exit 1; fi
-test "$(tail -n5 "${MOCK_ISSUES}/log")" = "$(printf 'create 2\ncreate 3\ncomment 3\nclose 3 not_planned\ncomment 2')"
+test "$(tail -n5 "${MOCK_ISSUES}/log")" = "$(printf 'create 2\ncreate 3\ncomment 2\ncomment 3\nclose 3 not_planned')"
 grep -q '^Duplicate of #2\.$' "${MOCK_ISSUES}/3.comments"
 grep -qxF -- "- ${compare_down}" "${MOCK_ISSUES}/2.comments"
+
+# One left behind by a race is closed by the next run that finds it.
+echo open >"${MOCK_ISSUES}/3.state"
+if MOCK_COMPARE_DOWN=1 sweep; then exit 1; fi
+test "$(tail -n2 "${MOCK_ISSUES}/log")" = "$(printf 'comment 3\nclose 3 not_planned')"
 unset AUTOMATION_AUTOMERGE_TOKEN
 
 # Main merged into the branch by refresh-from-main.sh is GitHub's commit as well.
