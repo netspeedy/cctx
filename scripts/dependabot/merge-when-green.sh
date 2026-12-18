@@ -70,8 +70,19 @@ if [[ ! "${title}" =~ ${conventional} ]]; then
 fi
 
 # A squash merge makes every commit on the branch the opener's, so a person's commit pushed onto a
-# bot's branch would reach main as the bot's.
-if ! verdict="$(bash "$(dirname "${BASH_SOURCE[0]}")/../release/automated-pr.sh" "${RUN_BASE_SHA}" "${RUN_HEAD_SHA}")"; then
+# bot's branch would reach main as the bot's. The workflow's last step reports a pull request the
+# check couldn't run on (automated-pr-issue.sh).
+check=0
+verdict="$(bash "$(dirname "${BASH_SOURCE[0]}")/../release/automated-pr.sh" "${RUN_BASE_SHA}" "${RUN_HEAD_SHA}" 2>&1)" ||
+  check=$?
+if ((check > 1)); then
+  printf '#%s: %s\n' "${PR_NUMBER}" "${verdict}" >>"${RUNNER_TEMP:?}/automated-pr-errors"
+  printf "Couldn't check #%s's commits, so it isn't merged: %s\n" "${PR_NUMBER}" "${verdict}" >>"${GITHUB_STEP_SUMMARY:-/dev/null}"
+  echo "::error::Couldn't check #${PR_NUMBER}'s commits, so it isn't merged: $(printf '%s' "${verdict}" | sed 's/%/%25/g')"
+  exit 1
+fi
+printf '#%s\n' "${PR_NUMBER}" >>"${RUNNER_TEMP:?}/automated-pr-checked"
+if ((check == 1)); then
   echo "#${PR_NUMBER} is left for a person to review and merge: ${verdict}"
   printf '#%s is left for a person to review and merge: %s\n' "${PR_NUMBER}" "${verdict}" >>"${GITHUB_STEP_SUMMARY:-/dev/null}"
   exit 0
