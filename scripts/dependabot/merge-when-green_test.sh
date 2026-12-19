@@ -12,10 +12,17 @@ cat >"${tmp}/bin/gh" <<'MOCK'
 set -euo pipefail
 case "${1} ${2}" in
   "api repos/${GH_REPO}/actions/runs/42")
-    jq -n --arg head "${MOCK_RUN_HEAD}" --arg base "${MOCK_RUN_BASE}" '{
-      event: "pull_request", conclusion: "success", head_sha: $head,
+    jq -n --arg head "${MOCK_RUN_HEAD}" --arg base "${MOCK_RUN_BASE}" --arg repo "${GH_REPO}" \
+      --arg conclusion "${MOCK_RUN_CONCLUSION:-success}" '{
+      id: 42, workflow_id: 5, name: "Build and Validate", html_url: "https://github.com/\($repo)/actions/runs/42",
+      event: "pull_request", status: "completed", conclusion: $conclusion, head_sha: $head,
       pull_requests: [{number: 7, head: {sha: $head}, base: {sha: $base}}]
     }'
+    ;;
+  "api repos/${GH_REPO}/actions/runs?head_sha=${MOCK_RUN_HEAD}&event=pull_request&per_page=100")
+    jq -n --arg conclusion "${MOCK_RUN_CONCLUSION:-success}" --arg other "${MOCK_OTHER_RUN:-}" '{workflow_runs: (
+      [{id: 42, workflow_id: 5, status: "completed", conclusion: $conclusion}] +
+      if $other == "" then [] else [{id: 41, workflow_id: 5, status: $other, conclusion: null}] end)}'
     ;;
   "api repos/${GH_REPO}/pulls/7")
     if [[ -e "${MOCK_MERGES}.refused" && -n "${MOCK_PR_AFTER:-}" ]]; then
@@ -270,7 +277,23 @@ grep -q 'checks are not all passing' "${tmp}/output"
 test ! -s "${tmp}/merges"
 
 MOCK_RUN_HEAD=dddddddddddddddddddddddddddddddddddddddd bash "${script}" >"${tmp}/output"
-grep -q 'successful run does not match' "${tmp}/output"
+grep -q 'run does not match' "${tmp}/output"
+test ! -s "${tmp}/merges"
+
+# A run that failed on the pull request's current head is a problem, even with main moved on, and is
+# never merged. Another run of the workflow still going for that head keeps it quiet.
+rm -f "${RUNNER_TEMP}"/merge-sweep-*
+if MOCK_RUN_CONCLUSION=failure MOCK_PR_BASE=cccccccccccccccccccccccccccccccccccccccc bash "${script}" >"${tmp}/output"; then
+  echo 'a failed run passed' >&2
+  exit 1
+fi
+test "$(cat "${RUNNER_TEMP}/merge-sweep-problems")" = \
+  "#7: Build and Validate failed on its current head ${head_sha:0:7}, so it isn't merged: https://github.com/${GH_REPO}/actions/runs/42"
+test ! -e "${RUNNER_TEMP}/merge-sweep-clean"
+test ! -s "${tmp}/merges"
+rm -f "${RUNNER_TEMP}"/merge-sweep-*
+MOCK_RUN_CONCLUSION=timed_out MOCK_OTHER_RUN=in_progress bash "${script}" >"${tmp}/output"
+test ! -e "${RUNNER_TEMP}/merge-sweep-problems"
 test ! -s "${tmp}/merges"
 
 # A person's commit on a bot's branch would squash into main as the bot's, so the pull request is
