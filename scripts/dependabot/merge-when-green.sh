@@ -19,23 +19,52 @@ fi
 run="$(gh api "repos/${GH_REPO}/actions/runs/${RUN_ID}")"
 if ! jq -e --arg head "${RUN_HEAD_SHA}" --arg base "${RUN_BASE_SHA}" \
     --argjson number "${PR_NUMBER}" \
-    '.event == "pull_request" and .conclusion == "success" and .head_sha == $head and
+    '.event == "pull_request" and .head_sha == $head and
      any(.pull_requests[]; .number == $number and .head.sha == $head and .base.sha == $base)' \
     >/dev/null <<<"${run}"; then
-  echo 'The successful run does not match this pull request; nothing to merge.'
+  echo 'The run does not match this pull request; nothing to merge.'
   exit 0
 fi
 
 pr="$(gh api "repos/${GH_REPO}/pulls/${PR_NUMBER}")"
-if ! jq -e --arg repo "${GH_REPO}" --arg head "${RUN_HEAD_SHA}" --arg base "${RUN_BASE_SHA}" \
+if ! jq -e --arg repo "${GH_REPO}" --arg head "${RUN_HEAD_SHA}" \
     '.state == "open" and (.draft | not) and
      (.user.login == "dependabot[bot]" or (.user.login == "netspeedybot" and (.head.ref | startswith("automation/")))) and
-     .head.repo.full_name == $repo and .head.sha == $head and .base.ref == "main" and
-     .base.sha == $base' >/dev/null <<<"${pr}"; then
+     .head.repo.full_name == $repo and .head.sha == $head and .base.ref == "main"' >/dev/null <<<"${pr}"; then
   echo 'The pull request is no longer the current automated update; nothing to merge.'
   exit 0
 fi
 author="$(jq -r '.user.login' <<<"${pr}")"
+
+# The workflow's last step raises an issue for each problem recorded here (automated-pr-issue.sh),
+# and says the problem in the log and summary.
+problem() {
+  printf '#%s: %s\n' "${PR_NUMBER}" "$1" >>"${RUNNER_TEMP:?}/merge-sweep-problems"
+  printf '#%s: %s\n' "${PR_NUMBER}" "$1" >>"${GITHUB_STEP_SUMMARY:-/dev/null}"
+  echo "::error::#${PR_NUMBER}: $(printf '%s' "$1" | sed 's/%/%25/g')"
+}
+
+# A run that didn't pass is never merged. It's reported once it's the newest run of its workflow for
+# this head and no run for the head passed or is still going.
+if ! jq -e '.status == "completed" and .conclusion == "success"' >/dev/null <<<"${run}"; then
+  said="$(jq -r '{failure: "failed", timed_out: "timed out", startup_failure: "failed to start",
+    action_required: "is waiting for approval", cancelled: "was cancelled"}[.conclusion // ""] // empty' <<<"${run}")"
+  runs="$(gh api "repos/${GH_REPO}/actions/runs?head_sha=${RUN_HEAD_SHA}&event=pull_request&per_page=100")"
+  if [[ -z "${said}" ]] || ! jq -e --argjson run "${run}" \
+      '[.workflow_runs[] | select(.workflow_id == $run.workflow_id)] |
+       all(.[]; .status == "completed" and .conclusion != "success") and max_by(.id).id == $run.id' \
+      >/dev/null <<<"${runs}"; then
+    echo "Nothing to merge or report: the run didn't fail, or another run for this head decides it."
+    exit 0
+  fi
+  problem "$(jq -r '.name' <<<"${run}") ${said} on its current head ${RUN_HEAD_SHA:0:7}, so it isn't merged: $(jq -r '.html_url' <<<"${run}")"
+  exit 1
+fi
+
+if ! jq -e --arg base "${RUN_BASE_SHA}" '.base.sha == $base' >/dev/null <<<"${pr}"; then
+  echo 'The pull request is no longer the current automated update; nothing to merge.'
+  exit 0
+fi
 
 # A pull request CI tested against an older main is never merged, so a stale Dependabot branch gets
 # main merged into it (refresh-from-main.sh) and runs CI again.
@@ -68,14 +97,6 @@ if [[ ! "${title}" =~ ${conventional} ]]; then
   echo 'Pull request title is not a conventional dependency update; nothing to merge.'
   exit 0
 fi
-
-# The workflow's last step raises an issue for each problem recorded here (automated-pr-issue.sh),
-# and says the problem in the log and summary.
-problem() {
-  printf '#%s: %s\n' "${PR_NUMBER}" "$1" >>"${RUNNER_TEMP:?}/merge-sweep-problems"
-  printf '#%s: %s\n' "${PR_NUMBER}" "$1" >>"${GITHUB_STEP_SUMMARY:-/dev/null}"
-  echo "::error::#${PR_NUMBER}: $(printf '%s' "$1" | sed 's/%/%25/g')"
-}
 
 # A squash merge makes every commit on the branch the opener's, so a person's commit pushed onto a
 # bot's branch would reach main as the bot's.
