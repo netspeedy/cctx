@@ -91,6 +91,7 @@ Test where a mistake would be silent, costly or likely to come back: path handli
   gh release upload <release> cctx-docs-v0.4.tar.gz --clobber
   gh workflow run deploy-pages-site.yml
   ```
+- `website/package.json` overrides svgo's css-what and css-select, because svgo still asks for the unpatched css-what. When `make website-check` says the override can go or holds svgo back, remove or update it in the same pull request as the svgo bump, with a freshly written `website/package-lock.json`.
 - Deploy Pages Site runs on every push to `main`, when a release is published and after each Release Assets run. It builds the latest line, unpacks the archived lines into it, runs `make website-check` over the result and deploys it. CI builds the site on the newest Node 26 release (`check-latest` in setup-node). Dependabot checks the site's npm dependencies daily and titles its pull requests `chore:`.
 
 ## Git and pull requests
