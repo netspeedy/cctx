@@ -102,6 +102,17 @@ jobs:
           bash scripts/release/render-formula.sh "${RELEASE_REF}" "${RUNNER_TEMP}/SHA256SUMS" > "${RUNNER_TEMP}/cctx.rb"
           bash scripts/release/check-formula.sh "${RUNNER_TEMP}/cctx.rb" "${RELEASE_REF}" "${RUNNER_TEMP}/SHA256SUMS"
 
+      # The workflow's own commit, since a replayed older tag may not have the script.
+      - name: Check out the tap commit script
+        if: steps.newest.outputs.publish == 'true'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: .tap-commit
+          sparse-checkout: scripts/release/github-commit.sh
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+
       - name: Publish it to the tap
         if: steps.newest.outputs.publish == 'true'
         env:
@@ -120,16 +131,21 @@ jobs:
           fi
           git -c user.name=netspeedybot -c user.email=45371234+netspeedybot@users.noreply.github.com \
             commit -q -m "chore: update cctx formula for ${RELEASE_REF}"
-          git remote set-url origin "https://x-access-token:${GH_TOKEN}@github.com/${tap}.git"
+          branch="$(git branch --show-current)"
           # Other tools publish to the same tap, but never to this file, so a rebase is safe.
           for attempt in 1 2 3 4 5; do
-            if git push -q; then
+            status=0
+            GH_REPO="${tap}" bash "${GITHUB_WORKSPACE}/.tap-commit/scripts/release/github-commit.sh" \
+              "${branch}" "$(git rev-parse HEAD^)" HEAD || status=$?
+            if [[ "${status}" -eq 0 ]]; then
               exit 0
+            elif [[ "${status}" -ne 3 ]]; then
+              exit 1
             fi
             echo "The tap moved (attempt ${attempt}/5); rebasing onto it."
             sleep "$((attempt * 5))"
             git -c user.name=netspeedybot -c user.email=45371234+netspeedybot@users.noreply.github.com \
               pull -q --rebase
           done
-          echo "::error::Couldn't push Formula/cctx.rb to ${tap}"
+          echo "::error::Couldn't commit Formula/cctx.rb to ${tap}"
           exit 1
