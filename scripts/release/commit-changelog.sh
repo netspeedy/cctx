@@ -29,7 +29,7 @@ for attempt in 1 2 3 4 5; do
   if git -C "${work}/main" diff --quiet -- CHANGELOG.md; then
     exit 0
   fi
-  git -C "${work}/main" -c user.name=netspeedybot -c user.email=45371234+netspeedybot@users.noreply.github.com \
+  git -C "${work}/main" -c user.name="netspeedy[bot]" -c user.email="372500979+netspeedy[bot]@users.noreply.github.com" \
     commit -q -m "docs: release ${tag#v}" -- CHANGELOG.md
   status=0
   made="$(GH_TOKEN="${RELEASE_AUTOMATION_TOKEN}" bash "${here}/github-commit.sh" main \

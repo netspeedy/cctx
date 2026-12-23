@@ -16,6 +16,7 @@ failed=0
 line_script=scripts/release/release-line.sh
 dependabot="49699333+dependabot[bot]@users.noreply.github.com"
 netspeedybot="45371234+netspeedybot@users.noreply.github.com"
+app="372500979+netspeedy[bot]@users.noreply.github.com"
 
 change() {
   local email="$1" file="$2" message="$3"
@@ -131,6 +132,14 @@ git fetch -q origin
 if grep -qx automated_only=true <<<"$(bash "${line_script}" automated v1.0.0 origin/release/v1.0)"; then
   fail "a commit naming GitHub as committer without its signature would release by itself"
 fi
+git reset -q --hard "${line_head}"
+GIT_COMMITTER_NAME=GitHub GIT_COMMITTER_EMAIL=noreply@github.com git -c user.name="netspeedy[bot]" -c user.email="${app}" \
+  commit -q --allow-empty -m "deps: made through GitHub's API with the netspeedy App's token"
+gh sign HEAD
+git push -q -f origin HEAD:release/v1.0
+git fetch -q origin
+[[ "$(bash "${line_script}" automated v1.0.0 origin/release/v1.0)" == $'automated_only=true\nhuman_commits=0' ]] ||
+  fail "a commit GitHub made and signed for the netspeedy App doesn't release by itself"
 git push -q -f origin "${line_head}:refs/heads/release/v1.0"
 git fetch -q origin
 git checkout -q main

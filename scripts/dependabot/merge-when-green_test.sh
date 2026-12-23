@@ -395,14 +395,16 @@ RUN_BASE_SHA="${moved_sha}" MOCK_RUN_BASE="${moved_sha}" MOCK_PR_BASE="${moved_s
 grep -q -- "--match-head-commit ${refreshed_sha}" "${tmp}/merges"
 : >"${tmp}/merges"
 
-# The build tooling refresh, which netspeedybot opens on an automation/ branch.
-# netspeedybot can't approve its own pull request, so the workflow token does.
+# The build tooling refresh, which the automation opens on an automation/ branch as netspeedybot or
+# netspeedy[bot]. Neither can approve its own pull request, so the workflow token does.
 export MOCK_PR_BRANCH=automation/refresh-go-toolchain
-MOCK_PR_USER=netspeedybot MOCK_PR_TITLE='build: refresh build tooling pins' AUTOMATION_AUTOMERGE_TOKEN=automerge-token \
-  bash "${script}" >"${tmp}/output"
-test "$(cut -d: -f1 "${tmp}/merges")" = "$(printf 'review as workflow-token\nmerge as automerge-token')"
-grep -q -- "--subject build: refresh build tooling pins --body This repository's automation proposed this update" "${tmp}/merges"
-: >"${tmp}/merges"
+for user in netspeedybot 'netspeedy[bot]'; do
+  MOCK_PR_USER="${user}" MOCK_PR_TITLE='build: refresh build tooling pins' AUTOMATION_AUTOMERGE_TOKEN=automerge-token \
+    bash "${script}" >"${tmp}/output"
+  test "$(cut -d: -f1 "${tmp}/merges")" = "$(printf 'review as workflow-token\nmerge as automerge-token')"
+  grep -q -- "--subject build: refresh build tooling pins --body This repository's automation proposed this update" "${tmp}/merges"
+  : >"${tmp}/merges"
+done
 
 MOCK_PR_USER=netspeedybot MOCK_MAIN_SHA=cccccccccccccccccccccccccccccccccccccccc AUTOMATION_AUTOMERGE_TOKEN=automerge-token \
   bash "${script}" >"${tmp}/output"

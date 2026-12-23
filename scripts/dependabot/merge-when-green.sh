@@ -29,7 +29,7 @@ fi
 pr="$(gh api "repos/${GH_REPO}/pulls/${PR_NUMBER}")"
 if ! jq -e --arg repo "${GH_REPO}" --arg head "${RUN_HEAD_SHA}" \
     '.state == "open" and (.draft | not) and
-     (.user.login == "dependabot[bot]" or (.user.login == "netspeedybot" and (.head.ref | startswith("automation/")))) and
+     (.user.login == "dependabot[bot]" or ((.user.login == "netspeedybot" or .user.login == "netspeedy[bot]") and (.head.ref | startswith("automation/")))) and
      .head.repo.full_name == $repo and .head.sha == $head and .base.ref == "main"' >/dev/null <<<"${pr}"; then
   echo 'The pull request is no longer the current automated update; nothing to merge.'
   exit 0
@@ -135,11 +135,11 @@ else
   echo '::warning::AUTOMATION_AUTOMERGE_TOKEN is not set, so this merges with GITHUB_TOKEN and starts no workflow on main.'
 fi
 
-# netspeedybot can't approve a pull request it opened, so the workflow's own
+# The automation can't approve a pull request it opened, so the workflow's own
 # token approves those.
 proposer='Dependabot'
 reviewer="${GH_TOKEN}"
-if [[ "${author}" == netspeedybot ]]; then
+if [[ "${author}" == netspeedybot || "${author}" == "netspeedy[bot]" ]]; then
   proposer="This repository's automation"
   reviewer="${workflow_token}"
 fi

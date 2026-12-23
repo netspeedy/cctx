@@ -33,7 +33,7 @@
 set -euo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-netspeedybot="45371234+netspeedybot@users.noreply.github.com"
+bot="372500979+netspeedy[bot]@users.noreply.github.com"
 usage="usage: $0 build [<main commit>] | accepts <commit> | automated <since tag> <commit> | current <commit> | root <commit> | highest <tag>"
 
 automated_commit() {
@@ -151,7 +151,7 @@ build() {
     work="$(mktemp -d)"
     git worktree add -q --detach "${work}/line" "${head}"
     for sha in "${wanted[@]}"; do
-      if git -C "${work}/line" -c user.name=netspeedybot -c user.email="${netspeedybot}" \
+      if git -C "${work}/line" -c user.name="netspeedy[bot]" -c user.email="${bot}" \
         cherry-pick -x --allow-empty --keep-redundant-commits "${sha}" >/dev/null 2>&1; then
         count=$((count + 1))
       else
