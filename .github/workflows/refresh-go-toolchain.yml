@@ -24,15 +24,19 @@ jobs:
     name: Refresh Build Tooling Pins
     if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
     runs-on: ubuntu-latest
+    # The release Environment holds the netspeedy App's key, and only main and v* tags may use it.
+    environment:
+      name: release
+      deployment: false
 
     steps:
       # A pull request opened with GITHUB_TOKEN would start no checks and never merge itself.
-      - name: Check the automerge token
+      - name: Check the netspeedy App's key
         env:
-          AUTOMATION_AUTOMERGE_TOKEN: ${{ secrets.AUTOMATION_AUTOMERGE_TOKEN }}
+          NETSPEEDY_APP_PRIVATE_KEY: ${{ secrets.NETSPEEDY_APP_PRIVATE_KEY }}
         run: |
-          if [[ -z "${AUTOMATION_AUTOMERGE_TOKEN}" ]]; then
-            echo "::error::AUTOMATION_AUTOMERGE_TOKEN is required to open the refresh pull request"
+          if [[ -z "${NETSPEEDY_APP_PRIVATE_KEY}" ]]; then
+            echo "::error::NETSPEEDY_APP_PRIVATE_KEY is required to open the refresh pull request"
             exit 1
           fi
 
@@ -81,11 +85,21 @@ jobs:
             echo "type=build" >> "${GITHUB_OUTPUT}"
           fi
 
-      # GitHub makes the commit, so the merge sweep's check counts it as netspeedybot's.
+      - name: Mint the App token
+        id: app-token
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
+        with:
+          client-id: Iv23li3yFK9Ms8wy1XPh
+          private-key: ${{ secrets.NETSPEEDY_APP_PRIVATE_KEY }}
+          permission-contents: write
+          permission-pull-requests: write
+          permission-workflows: write
+
+      # GitHub makes the commit, so the merge sweep's check counts it as netspeedy[bot]'s.
       - name: Open or update the pull request
         env:
-          BRANCH_TOKEN: ${{ secrets.AUTOMATION_AUTOMERGE_TOKEN }}
-          PR_TOKEN: ${{ secrets.AUTOMATION_AUTOMERGE_TOKEN }}
+          BRANCH_TOKEN: ${{ steps.app-token.outputs.token }}
+          PR_TOKEN: ${{ steps.app-token.outputs.token }}
           GH_REPO: ${{ github.repository }}
           TITLE: "${{ steps.kind.outputs.type }}: refresh build tooling pins"
         run: |

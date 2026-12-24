@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Commit a stable release's changelog section (changelog.sh) to main through
 # GitHub's API with RELEASE_AUTOMATION_TOKEN (github-commit.sh), so GitHub signs
-# it as netspeedybot's, and try again on the new main if main moves first. The
+# it as the token's account, and try again on the new main if main moves first. The
 # commit is made in a worktree of its own, so the checkout running this is left
 # alone.
 #
