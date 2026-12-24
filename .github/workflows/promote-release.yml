@@ -25,7 +25,7 @@ jobs:
   promote:
     name: Promote the candidate to stable
     runs-on: ubuntu-latest
-    # The release Environment holds the release token, and only main and v* tags may use it.
+    # The release Environment holds the netspeedy App's key, and only main and v* tags may use it.
     environment:
       name: release
       deployment: false
@@ -43,12 +43,12 @@ jobs:
             exit 1
           fi
 
-      - name: Check the release automation token
+      - name: Check the netspeedy App's key
         env:
-          RELEASE_AUTOMATION_TOKEN: ${{ secrets.RELEASE_AUTOMATION_TOKEN }}
+          NETSPEEDY_APP_PRIVATE_KEY: ${{ secrets.NETSPEEDY_APP_PRIVATE_KEY }}
         run: |
-          if [[ -z "${RELEASE_AUTOMATION_TOKEN}" ]]; then
-            echo "::error::RELEASE_AUTOMATION_TOKEN is required to push the stable tag that starts the release workflows"
+          if [[ -z "${NETSPEEDY_APP_PRIVATE_KEY}" ]]; then
+            echo "::error::NETSPEEDY_APP_PRIVATE_KEY is required to push the stable tag that starts the release workflows"
             exit 1
           fi
           if [[ ! "${PRERELEASE_TAG}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+-rc\.[0-9]+$ ]]; then
@@ -86,20 +86,29 @@ jobs:
           previous_tag="$(git describe --tags --abbrev=0 --match 'v[0-9]*.[0-9]*.[0-9]*' --exclude '*-rc.*' "${RELEASE_SHA}" 2>/dev/null || true)"
           bash scripts/release/check-changelog.sh entries "${previous_tag}" "${RELEASE_SHA}"
 
+      - name: Mint the App token
+        id: app-token
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
+        with:
+          client-id: Iv23li3yFK9Ms8wy1XPh
+          private-key: ${{ secrets.NETSPEEDY_APP_PRIVATE_KEY }}
+          permission-contents: write
+          permission-workflows: write
+
       - name: Create and push the stable tag
         env:
-          RELEASE_AUTOMATION_TOKEN: ${{ secrets.RELEASE_AUTOMATION_TOKEN }}
+          RELEASE_AUTOMATION_TOKEN: ${{ steps.app-token.outputs.token }}
           STABLE_TAG: ${{ steps.promote.outputs.stable_tag }}
           RELEASE_SHA: ${{ steps.promote.outputs.release_sha }}
         run: |
-          git -c user.name=netspeedybot -c user.email=45371234+netspeedybot@users.noreply.github.com \
+          git -c user.name="netspeedy[bot]" -c user.email="372500979+netspeedy[bot]@users.noreply.github.com" \
             tag -a "${STABLE_TAG}" "${RELEASE_SHA}" -m "Promote ${PRERELEASE_TAG} to ${STABLE_TAG}"
           git push "https://x-access-token:${RELEASE_AUTOMATION_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" \
             "refs/tags/${STABLE_TAG}"
 
       - name: Record the release in the changelog on main
         env:
-          RELEASE_AUTOMATION_TOKEN: ${{ secrets.RELEASE_AUTOMATION_TOKEN }}
+          RELEASE_AUTOMATION_TOKEN: ${{ steps.app-token.outputs.token }}
           STABLE_TAG: ${{ steps.promote.outputs.stable_tag }}
           RELEASE_SHA: ${{ steps.promote.outputs.release_sha }}
         run: bash scripts/release/commit-changelog.sh "${STABLE_TAG}" "${RELEASE_SHA}"
