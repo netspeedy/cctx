@@ -33,7 +33,7 @@ jobs:
       (startsWith(github.ref, 'refs/tags/v') && !contains(github.ref_name, '-rc.')) ||
       (github.event_name == 'workflow_dispatch' && startsWith(inputs.release_ref || '', 'v') && !contains(inputs.release_ref || '', '-rc.'))
     runs-on: ubuntu-latest
-    # The release Environment holds the release token, and only main and v* tags may use it.
+    # The release Environment holds the netspeedy App's key, and only main and v* tags may use it.
     environment:
       name: release
       deployment: false
@@ -49,12 +49,12 @@ jobs:
             exit 1
           fi
 
-      - name: Check the release automation token
+      - name: Check the netspeedy App's key
         env:
-          RELEASE_AUTOMATION_TOKEN: ${{ secrets.RELEASE_AUTOMATION_TOKEN }}
+          NETSPEEDY_APP_PRIVATE_KEY: ${{ secrets.NETSPEEDY_APP_PRIVATE_KEY }}
         run: |
-          if [[ -z "${RELEASE_AUTOMATION_TOKEN}" ]]; then
-            echo "::error::RELEASE_AUTOMATION_TOKEN is required to push the formula to the tap"
+          if [[ -z "${NETSPEEDY_APP_PRIVATE_KEY}" ]]; then
+            echo "::error::NETSPEEDY_APP_PRIVATE_KEY is required to push the formula to the tap"
             exit 1
           fi
 
@@ -113,10 +113,21 @@ jobs:
           sparse-checkout-cone-mode: false
           persist-credentials: false
 
+      - name: Mint the App token for the tap
+        id: tap-token
+        if: steps.newest.outputs.publish == 'true'
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
+        with:
+          client-id: Iv23li3yFK9Ms8wy1XPh
+          private-key: ${{ secrets.NETSPEEDY_APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: homebrew-tap
+          permission-contents: write
+
       - name: Publish it to the tap
         if: steps.newest.outputs.publish == 'true'
         env:
-          GH_TOKEN: ${{ secrets.RELEASE_AUTOMATION_TOKEN }}
+          GH_TOKEN: ${{ steps.tap-token.outputs.token }}
         run: |
           tap="${GITHUB_REPOSITORY_OWNER}/homebrew-tap"
           work="${RUNNER_TEMP}/tap"
@@ -129,7 +140,7 @@ jobs:
             echo "Formula/cctx.rb is already ${RELEASE_REF}."
             exit 0
           fi
-          git -c user.name=netspeedybot -c user.email=45371234+netspeedybot@users.noreply.github.com \
+          git -c user.name="netspeedy[bot]" -c user.email="372500979+netspeedy[bot]@users.noreply.github.com" \
             commit -q -m "chore: update cctx formula for ${RELEASE_REF}"
           branch="$(git branch --show-current)"
           # Other tools publish to the same tap, but never to this file, so a rebase is safe.
@@ -144,7 +155,7 @@ jobs:
             fi
             echo "The tap moved (attempt ${attempt}/5); rebasing onto it."
             sleep "$((attempt * 5))"
-            git -c user.name=netspeedybot -c user.email=45371234+netspeedybot@users.noreply.github.com \
+            git -c user.name="netspeedy[bot]" -c user.email="372500979+netspeedy[bot]@users.noreply.github.com" \
               pull -q --rebase
           done
           echo "::error::Couldn't commit Formula/cctx.rb to ${tap}"

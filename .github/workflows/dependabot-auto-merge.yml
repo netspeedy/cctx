@@ -23,6 +23,10 @@ jobs:
   merge:
     if: github.event_name == 'workflow_run' && github.event.workflow_run.event == 'pull_request'
     runs-on: ubuntu-latest
+    # The release Environment holds the netspeedy App's key, and only main and v* tags may use it.
+    environment:
+      name: release
+      deployment: false
 
     steps:
       - name: Check out trusted main
@@ -31,10 +35,23 @@ jobs:
           ref: main
           persist-credentials: false
 
+      - name: Mint the App token
+        id: app-token
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
+        with:
+          client-id: Iv23li3yFK9Ms8wy1XPh
+          private-key: ${{ secrets.NETSPEEDY_APP_PRIVATE_KEY }}
+          permission-contents: write
+          permission-pull-requests: write
+          permission-workflows: write
+          permission-actions: read
+          permission-checks: read
+          permission-statuses: read
+
       - name: Merge the current, green Dependabot or automation PR
         env:
           GH_TOKEN: ${{ github.token }}
-          AUTOMATION_AUTOMERGE_TOKEN: ${{ secrets.AUTOMATION_AUTOMERGE_TOKEN }}
+          AUTOMATION_AUTOMERGE_TOKEN: ${{ steps.app-token.outputs.token }}
           GH_REPO: ${{ github.repository }}
           RUN_ID: ${{ github.event.workflow_run.id }}
           RUN_HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
@@ -55,6 +72,10 @@ jobs:
   refresh:
     if: github.event_name != 'workflow_run'
     runs-on: ubuntu-latest
+    # The release Environment holds the netspeedy App's key, and only main and v* tags may use it.
+    environment:
+      name: release
+      deployment: false
 
     steps:
       - name: Check out trusted main
@@ -63,9 +84,19 @@ jobs:
           ref: main
           persist-credentials: false
 
+      - name: Mint the App token
+        id: app-token
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
+        with:
+          client-id: Iv23li3yFK9Ms8wy1XPh
+          private-key: ${{ secrets.NETSPEEDY_APP_PRIVATE_KEY }}
+          permission-contents: write
+          permission-pull-requests: read
+          permission-workflows: write
+
       - name: Bring Dependabot pull requests behind main up to date
         env:
           GH_TOKEN: ${{ github.token }}
-          AUTOMATION_AUTOMERGE_TOKEN: ${{ secrets.AUTOMATION_AUTOMERGE_TOKEN }}
+          AUTOMATION_AUTOMERGE_TOKEN: ${{ steps.app-token.outputs.token }}
           GH_REPO: ${{ github.repository }}
         run: bash scripts/dependabot/refresh-stale.sh
