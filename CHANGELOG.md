@@ -4,6 +4,10 @@ All notable changes to cctx are recorded here. The format follows [Keep a Change
 
 ## Unreleased
 
+### Fixed
+
+- `cctx`, its tab completion and `cctx pull --all` include a profile whose folder is a link to a folder elsewhere. They used to leave it out, though `cctx NAME` switched to it.
+
 ## [0.4.2] - 2026-12-14
 
 ### Security

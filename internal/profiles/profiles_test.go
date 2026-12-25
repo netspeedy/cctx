@@ -117,3 +117,33 @@ func TestListSkipsFilesAndInvalidNames(t *testing.T) {
 		t.Fatalf("got %v", names)
 	}
 }
+
+func TestListFollowsLinksToFolders(t *testing.T) {
+	t.Parallel()
+	home := t.TempDir()
+	root := filepath.Join(home, ".claude", "profiles")
+	if err := os.MkdirAll(filepath.Join(root, "work"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	elsewhere := t.TempDir()
+	if err := os.WriteFile(filepath.Join(elsewhere, "notes.txt"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	links := map[string]string{
+		"acme":  elsewhere,
+		"gone":  filepath.Join(elsewhere, "missing"),
+		"notes": filepath.Join(elsewhere, "notes.txt"),
+	}
+	for name, target := range links {
+		if err := os.Symlink(target, filepath.Join(root, name)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	names, err := List(Env{"HOME": home})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(names) != 2 || names[0] != "acme" || names[1] != "work" {
+		t.Fatalf("got %v, want [acme work]", names)
+	}
+}
