@@ -110,7 +110,13 @@ func List(env Env) ([]string, error) {
 	}
 	var names []string
 	for _, entry := range entries {
-		if !entry.IsDir() || ValidateName(entry.Name()) != nil {
+		if ValidateName(entry.Name()) != nil {
+			continue
+		}
+		// Stat rather than entry.IsDir, so a link to a folder counts, as it does
+		// when switching to the profile by name.
+		info, err := os.Stat(filepath.Join(root, entry.Name()))
+		if err != nil || !info.IsDir() {
 			continue
 		}
 		names = append(names, entry.Name())
