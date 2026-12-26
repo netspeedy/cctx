@@ -78,6 +78,21 @@ jobs:
             echo "release_sha=${release_sha}"
           } >> "${GITHUB_OUTPUT}"
 
+      # A promotion started as the candidate is tagged waits for its assets to be built.
+      - name: Wait for the candidate's assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_SHA: ${{ steps.promote.outputs.release_sha }}
+        run: |
+          published="$(gh release view "${PRERELEASE_TAG}" --json isDraft,assets \
+            --jq 'select(.isDraft | not) | .assets | length' 2>/dev/null || true)"
+          if [ "${published:-0}" -gt 0 ]; then
+            echo "${PRERELEASE_TAG}'s assets are published"
+          else
+            bash scripts/release/wait-for-tag-workflow-runs.sh "${PRERELEASE_TAG}" "${RELEASE_SHA}" release-assets.yml
+          fi
+
       - name: Check the changelog has the release's entries
         env:
           GH_TOKEN: ${{ github.token }}
